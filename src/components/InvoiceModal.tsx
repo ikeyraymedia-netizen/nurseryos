@@ -95,7 +95,7 @@ import { pushDocumentToQuickbooks, pushPaymentToQuickbooks, ensureQboPayLink, re
 import { blobToBase64, looksLikeEmail, mailtoUrl, MAX_CC_RECIPIENTS, parseCcEmails, sendInvoiceEmail } from '../lib/email';
 import { OutboundReplySelect } from './OutboundReplySelect';
 import { EmailCcSection } from './EmailCcSection';
-import { createInvoiceCheckout, confirmInvoicePayment, fetchStripeStatus } from '../lib/stripe';
+import { createInvoiceCheckout, confirmInvoicePayment, fetchStripeStatus, invoicePayPageUrl } from '../lib/stripe';
 import { cardFeeCents, cardPaymentsEnabled, normalizeCardFeePercent } from '../lib/cardFee';
 import { prepareEstimateAcceptLink } from '../lib/estimateAccept';
 import { deliverPdfBlob } from '../lib/downloadPdf';
@@ -735,16 +735,18 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       }
       if (storedNumber) lastSeenNumber = storedNumber;
       if (doc?.paymentStatus === 'paid') setLocalMarkedPaid(true);
+      const stripeCustomerUrl =
+        invoicePayPageUrl(doc?.stripePayToken) || doc?.stripeCheckoutUrl || null;
       if (payProviderRef.current === 'stripe') {
-        if (doc?.stripeCheckoutUrl) {
-          setPayLinkUrl(doc.stripeCheckoutUrl);
+        if (stripeCustomerUrl) {
+          setPayLinkUrl(stripeCustomerUrl);
           setPayLinkUrlProvider('stripe');
         }
       } else if (doc?.qboInvoiceLink) {
         setPayLinkUrl(doc.qboInvoiceLink);
         setPayLinkUrlProvider('quickbooks');
-      } else if (doc?.stripeCheckoutUrl) {
-        setPayLinkUrl(doc.stripeCheckoutUrl);
+      } else if (stripeCustomerUrl) {
+        setPayLinkUrl(stripeCustomerUrl);
         setPayLinkUrlProvider('stripe');
       }
     });
@@ -1275,7 +1277,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const useStripePayLinks = payProvider === 'stripe';
   const storedPayUrl =
     payProvider === 'stripe'
-      ? paymentDocument?.stripeCheckoutUrl || null
+      ? invoicePayPageUrl(paymentDocument?.stripePayToken) ||
+        paymentDocument?.stripeCheckoutUrl ||
+        null
       : payProvider === 'quickbooks'
         ? paymentDocument?.qboInvoiceLink || null
         : null;

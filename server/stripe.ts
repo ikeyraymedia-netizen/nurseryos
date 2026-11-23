@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import type { Express, Request, Response } from 'express';
 import express from 'express';
 import Stripe from 'stripe';
@@ -927,6 +928,300 @@ export function registerStripeWebhookRoute(app: Express) {
   );
 }
 
+function payLinkPage(res: Response, status: number, message: string): void {
+  const safe = String(message || 'This pay link could not be opened.')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  res
+    .status(status)
+    .type('html')
+    .send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Invoice payment</title>
+</head>
+<body style="margin:0;background:#f8fafc;color:#0f172a;font-family:Arial,sans-serif;">
+  <main style="max-width:28rem;margin:4rem auto;padding:1.5rem;background:#fff;border:1px solid #e2e8f0;border-radius:16px;">
+    <p style="margin:0;font-size:1rem;line-height:1.5;">${safe}</p>
+  </main>
+</body>
+</html>`);
+}
+
+/** Lasting customer link. Stripe Checkout itself expires in 24 hours; this address starts a new one. */
+function customerPayUrl(token: string): string {
+  return `${appOrigin()}/pay/${encodeURIComponent(token)}`;
+}
+
+async function ensureCustomerPayToken(
+  tenantId: string,
+  documentId: string,
+  doc: Record<string, any>,
+  payMethod: 'ach' | 'card' | 'both'
+): Promise<string> {
+  const field = payMethod === 'card' ? 'stripeCardPayToken' : 'stripePayToken';
+  let token = String(doc[field] || '').trim();
+  const now = new Date().toISOString();
+  if (!token) {
+    token = crypto.randomBytes(24).toString('hex');
+    doc[field] = token;
+    await getAdminDb()
+      .doc(`tenants/${tenantId}/documents/${documentId}`)
+      .set({ [field]: token, updatedAt: now }, { merge: true });
+  }
+  await getAdminDb()
+    .doc(`invoicePayTokens/${token}`)
+    .set(
+      {
+        tenantId,
+        documentId,
+        method: payMethod,
+        createdAt: now,
+        updatedAt: now
+      },
+      { merge: true }
+    );
+  return token;
+}
+
+/**
+ * Create (or reuse) a Stripe Checkout session for an invoice.
+ * `durableUrl` is the NurseryOS address that stays valid after the Stripe page expires.
+ */
+async function openInvoiceCheckout(params: {
+  tenantId: string;
+  documentId: string;
+  method?: unknown;
+  reuseOpen?: boolean;
+}): Promise<{ url: string; sessionId: string; durableUrl: string }> {
+  const tenantId = params.tenantId;
+  const documentId = params.documentId;
+  const integration = await loadIntegration(tenantId);
+  if (!integration?.accountId) {
+    throw Object.assign(new Error('Connect Stripe for this nursery in Team settings first.'), {
+      status: 400
+    });
+  }
+  if (!integration.chargesEnabled) {
+    throw Object.assign(
+      new Error('Stripe onboarding is incomplete. Finish Connect setup in Team, then try again.'),
+      { status: 400 }
+    );
+  }
+
+  const docRef = getAdminDb().doc(`tenants/${tenantId}/documents/${documentId}`);
+  const snap = await docRef.get();
+  if (!snap.exists) {
+    throw Object.assign(new Error('Invoice/estimate document not found.'), { status: 404 });
+  }
+  const doc = snap.data() || {};
+  if (doc.type !== 'invoice') {
+    throw Object.assign(new Error('Only invoices can be collected via Stripe.'), { status: 400 });
+  }
+
+  const grandTotal = Number(doc.grandTotal);
+  if (!Number.isFinite(grandTotal) || grandTotal <= 0) {
+    throw Object.assign(new Error('Invoice total must be greater than $0.'), { status: 400 });
+  }
+  const grandCents = Math.round(grandTotal * 100);
+  const alreadyPaidCents =
+    typeof doc.stripePaidAmountCents === 'number' && Number.isFinite(doc.stripePaidAmountCents)
+      ? Math.max(0, Math.round(doc.stripePaidAmountCents))
+      : doc.paymentStatus === 'paid'
+        ? grandCents
+        : 0;
+  const amountCents = Math.max(0, grandCents - Math.min(alreadyPaidCents, grandCents));
+  if (amountCents < 50) {
+    throw Object.assign(
+      new Error(
+        amountCents === 0
+          ? 'This invoice is already paid.'
+          : 'Stripe requires a minimum charge of $0.50.'
+      ),
+      { status: 400 }
+    );
+  }
+
+  const tenantSnap = await getAdminDb().doc(`tenants/${tenantId}`).get();
+  const tenantData = tenantSnap.data() || {};
+  const cardFeePilot = cardFeePilotTenant({
+    id: tenantId,
+    name: tenantData.name,
+    publicAvailabilitySlug: tenantData.publicAvailabilitySlug
+  });
+  const requested = String(params.method || '');
+  const payMethod: 'ach' | 'card' | 'both' = !cardFeePilot
+    ? 'both'
+    : requested === 'card'
+      ? 'card'
+      : 'ach';
+  let feeCents = 0;
+  let feePercent = 0;
+  if (payMethod === 'card') {
+    const savedPercent = normalizeCardFeePercent(Number(tenantData.cardFeePercent));
+    feePercent = savedPercent ?? 0;
+    feeCents = cardFeeCents(amountCents, feePercent);
+    if (!doc.cardFeeEnabled) {
+      throw Object.assign(new Error('Turn on the credit card fee at the bottom of this invoice.'), {
+        status: 400
+      });
+    }
+    if (feeCents < 1) {
+      throw Object.assign(
+        new Error('Set the card fee percent in Settings before creating a card link.'),
+        { status: 400 }
+      );
+    }
+  }
+
+  const durableUrl = customerPayUrl(
+    await ensureCustomerPayToken(tenantId, documentId, doc, payMethod)
+  );
+  const stripe = getStripe();
+  const existingSessionId =
+    payMethod === 'card'
+      ? String(doc.stripeCardCheckoutSessionId || '')
+      : String(doc.stripeCheckoutSessionId || '');
+  if (params.reuseOpen && existingSessionId) {
+    try {
+      const existing = await stripe.checkout.sessions.retrieve(existingSessionId, {
+        stripeAccount: integration.accountId
+      });
+      if (existing.status === 'open' && existing.url) {
+        return { url: existing.url, sessionId: existing.id, durableUrl };
+      }
+    } catch (err) {
+      console.warn('[stripe] could not reuse pay link', existingSessionId, err);
+    }
+  }
+
+  const docNumber = String(doc.documentNumber || documentId);
+  const customerName = String(doc.billToName || doc.customerName || 'Customer');
+  const customerEmail = String(doc.customerEmail || '').trim();
+
+  try {
+    await stripe.accounts.update(integration.accountId, {
+      capabilities: {
+        us_bank_account_ach_payments: { requested: true }
+      }
+    });
+  } catch (err) {
+    console.warn('[stripe] could not request ACH capability', integration.accountId, err);
+  }
+
+  const feeLabel =
+    feePercent % 1 === 0 ? String(feePercent) : feePercent.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+  const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = [
+    {
+      quantity: 1,
+      price_data: {
+        currency: 'usd',
+        unit_amount: amountCents,
+        product_data: {
+          name: `Invoice ${docNumber}`,
+          description: `Payment for ${customerName}`.slice(0, 500)
+        }
+      }
+    }
+  ];
+  if (payMethod === 'card') {
+    lineItems.push({
+      quantity: 1,
+      price_data: {
+        currency: 'usd',
+        unit_amount: feeCents,
+        product_data: {
+          name: `Card fee (${feeLabel}%)`,
+          description: `Card fee for invoice ${docNumber}`.slice(0, 500)
+        }
+      }
+    });
+  }
+
+  const payMeta = {
+    tenantId,
+    documentId,
+    documentNumber: docNumber,
+    payMethod,
+    invoiceAmountCents: String(amountCents),
+    cardFeeCents: String(payMethod === 'card' ? feeCents : 0)
+  };
+
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: 'payment',
+      // Explicit types so ACH appears for Connect direct charges (dynamic PM alone can hide it).
+      payment_method_types:
+        payMethod === 'card'
+          ? ['card']
+          : payMethod === 'ach'
+            ? ['us_bank_account']
+            : ['card', 'us_bank_account'],
+      ...(payMethod !== 'card'
+        ? {
+            payment_method_options: {
+              us_bank_account: {
+                financial_connections: {
+                  permissions: ['payment_method'] as (
+                    | 'payment_method'
+                    | 'balances'
+                    | 'ownership'
+                    | 'transactions'
+                  )[]
+                },
+                verification_method: 'automatic' as const
+              }
+            }
+          }
+        : {}),
+      line_items: lineItems,
+      success_url: `${appOrigin()}/?stripe_pay=success&documentId=${encodeURIComponent(documentId)}&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${appOrigin()}/?stripe_pay=cancel&documentId=${encodeURIComponent(documentId)}`,
+      customer_email: customerEmail || undefined,
+      metadata: payMeta,
+      payment_intent_data: {
+        metadata: payMeta
+      }
+    },
+    { stripeAccount: integration.accountId }
+  );
+
+  if (existingSessionId && existingSessionId !== session.id) {
+    try {
+      await stripe.checkout.sessions.expire(existingSessionId, {}, { stripeAccount: integration.accountId });
+    } catch (err) {
+      console.warn('[stripe] could not expire previous pay link', existingSessionId, err);
+    }
+  }
+
+  const now = new Date().toISOString();
+  await docRef.set(
+    {
+      paymentStatus: doc.paymentStatus === 'paid' ? 'paid' : 'pending',
+      ...(payMethod === 'card'
+        ? {
+            stripeCardCheckoutSessionId: session.id,
+            stripeCardCheckoutUrl: session.url || null
+          }
+        : {
+            stripeCheckoutSessionId: session.id,
+            stripeCheckoutUrl: session.url || null
+          }),
+      stripeConnectedAccountId: integration.accountId,
+      updatedAt: now
+    },
+    { merge: true }
+  );
+
+  if (!session.url) {
+    throw Object.assign(new Error('Stripe did not return a pay link.'), { status: 502 });
+  }
+  return { url: session.url, sessionId: session.id, durableUrl };
+}
+
 export function registerStripeRoutes(app: Express) {
   app.get('/api/stripe/config-status', (_req, res) => {
     const secret = process.env.STRIPE_SECRET_KEY?.trim() || '';
@@ -1374,6 +1669,50 @@ export function registerStripeRoutes(app: Express) {
     })
   );
 
+  app.get('/pay/:token', (req, res) => {
+    void (async () => {
+      try {
+        if (!isFirebaseAdminConfigured()) {
+          payLinkPage(res, 503, 'Pay links are unavailable right now.');
+          return;
+        }
+        const token = String(req.params.token || '').trim();
+        if (!/^[a-f0-9]{32,}$/i.test(token)) {
+          payLinkPage(res, 404, 'This pay link was not found.');
+          return;
+        }
+        const tokenSnap = await getAdminDb().doc(`invoicePayTokens/${token}`).get();
+        if (!tokenSnap.exists) {
+          payLinkPage(res, 404, 'This pay link was not found.');
+          return;
+        }
+        const record = tokenSnap.data() || {};
+        const tenantId = String(record.tenantId || '').trim();
+        const documentId = String(record.documentId || '').trim();
+        const method = record.method === 'card' ? 'card' : record.method === 'both' ? 'both' : 'ach';
+        if (!tenantId || !documentId) {
+          payLinkPage(res, 404, 'This pay link was not found.');
+          return;
+        }
+        const opened = await openInvoiceCheckout({
+          tenantId,
+          documentId,
+          method,
+          reuseOpen: true
+        });
+        res.redirect(302, opened.url);
+      } catch (err: any) {
+        const status = Number(err?.status) || 500;
+        const raw = String(err?.message || '');
+        const message =
+          status < 500 && raw
+            ? raw
+            : 'This pay link could not be opened. Ask the nursery to send the invoice again.';
+        if (!res.headersSent) payLinkPage(res, status === 400 ? 400 : status === 404 ? 404 : 500, message);
+      }
+    })();
+  });
+
   app.post('/api/stripe/create-checkout', (req, res) =>
     withAuth(req, res, async (uid) => {
       const tenantId = String(req.body?.tenantId || '');
@@ -1384,224 +1723,12 @@ export function registerStripeRoutes(app: Express) {
       }
       await assertStripeOwner(tenantId, uid);
 
-      const integration = await loadIntegration(tenantId);
-      if (!integration?.accountId) {
-        throw Object.assign(
-          new Error('Connect Stripe for this nursery in Team settings first.'),
-          { status: 400 }
-        );
-      }
-      if (!integration.chargesEnabled) {
-        throw Object.assign(
-          new Error(
-            'Stripe onboarding is incomplete. Finish Connect setup in Team, then try again.'
-          ),
-          { status: 400 }
-        );
-      }
-
-      const docRef = getAdminDb().doc(`tenants/${tenantId}/documents/${documentId}`);
-      const snap = await docRef.get();
-      if (!snap.exists) {
-        throw Object.assign(new Error('Invoice/estimate document not found.'), { status: 404 });
-      }
-      const doc = snap.data() || {};
-      if (doc.type !== 'invoice') {
-        throw Object.assign(new Error('Only invoices can be collected via Stripe.'), {
-          status: 400
-        });
-      }
-
-      const grandTotal = Number(doc.grandTotal);
-      if (!Number.isFinite(grandTotal) || grandTotal <= 0) {
-        throw Object.assign(new Error('Invoice total must be greater than $0.'), { status: 400 });
-      }
-      const grandCents = Math.round(grandTotal * 100);
-      const alreadyPaidCents =
-        typeof doc.stripePaidAmountCents === 'number' && Number.isFinite(doc.stripePaidAmountCents)
-          ? Math.max(0, Math.round(doc.stripePaidAmountCents))
-          : doc.paymentStatus === 'paid'
-            ? grandCents
-            : 0;
-      const amountCents = Math.max(0, grandCents - Math.min(alreadyPaidCents, grandCents));
-      if (amountCents < 50) {
-        throw Object.assign(
-          new Error(
-            amountCents === 0
-              ? 'This invoice is already paid.'
-              : 'Stripe requires a minimum charge of $0.50.'
-          ),
-          { status: 400 }
-        );
-      }
-
-      const tenantSnap = await getAdminDb().doc(`tenants/${tenantId}`).get();
-      const tenantData = tenantSnap.data() || {};
-      const cardFeePilot = cardFeePilotTenant({
-        id: tenantId,
-        name: tenantData.name,
-        publicAvailabilitySlug: tenantData.publicAvailabilitySlug
-      });
-      // Other nurseries keep one link that offers both a card and a bank account.
-      const payMethod: 'ach' | 'card' | 'both' = !cardFeePilot
-        ? 'both'
-        : String(req.body?.method || 'ach') === 'card'
-          ? 'card'
-          : 'ach';
-      let feeCents = 0;
-      let feePercent = 0;
-      if (payMethod === 'card') {
-        const savedPercent = normalizeCardFeePercent(Number(tenantData.cardFeePercent));
-        feePercent = savedPercent ?? 0;
-        feeCents = cardFeeCents(amountCents, feePercent);
-        if (!doc.cardFeeEnabled) {
-          throw Object.assign(
-            new Error('Turn on the credit card fee at the bottom of this invoice.'),
-            { status: 400 }
-          );
-        }
-        if (feeCents < 1) {
-          throw Object.assign(
-            new Error('Set the card fee percent in Settings before creating a card link.'),
-            { status: 400 }
-          );
-        }
-      }
-
-      const docNumber = String(doc.documentNumber || documentId);
-      const customerName = String(doc.billToName || doc.customerName || 'Customer');
-      const customerEmail = String(doc.customerEmail || '').trim();
-
-      const stripe = getStripe();
-      // Direct charges on the connected nursery account (SaaS Connect).
-      // Destination charges + transfer_data conflict with Stripe Managed Payments
-      // (default on some platforms). Keep confirm-payment + Connected-account webhooks
-      // to mark invoices paid.
-      // Ensure ACH capability on existing Express accounts (Dashboard enable alone isn't enough).
-      try {
-        await stripe.accounts.update(integration.accountId, {
-          capabilities: {
-            us_bank_account_ach_payments: { requested: true }
-          }
-        });
-      } catch (err) {
-        console.warn('[stripe] could not request ACH capability', integration.accountId, err);
-      }
-
-      const feeLabel =
-        feePercent % 1 === 0 ? String(feePercent) : feePercent.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
-      const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = [
-        {
-          quantity: 1,
-          price_data: {
-            currency: 'usd',
-            unit_amount: amountCents,
-            product_data: {
-              name: `Invoice ${docNumber}`,
-              description: `Payment for ${customerName}`.slice(0, 500)
-            }
-          }
-        }
-      ];
-      if (payMethod === 'card') {
-        lineItems.push({
-          quantity: 1,
-          price_data: {
-            currency: 'usd',
-            unit_amount: feeCents,
-            product_data: {
-              name: `Card fee (${feeLabel}%)`,
-              description: `Card fee for invoice ${docNumber}`.slice(0, 500)
-            }
-          }
-        });
-      }
-
-      const payMeta = {
+      const opened = await openInvoiceCheckout({
         tenantId,
         documentId,
-        documentNumber: docNumber,
-        payMethod,
-        invoiceAmountCents: String(amountCents),
-        cardFeeCents: String(payMethod === 'card' ? feeCents : 0)
-      };
-
-      const session = await stripe.checkout.sessions.create(
-        {
-          mode: 'payment',
-          // Explicit types so ACH appears for Connect direct charges (dynamic PM alone can hide it).
-          payment_method_types:
-            payMethod === 'card'
-              ? ['card']
-              : payMethod === 'ach'
-                ? ['us_bank_account']
-                : ['card', 'us_bank_account'],
-          ...(payMethod !== 'card'
-            ? {
-                payment_method_options: {
-                  us_bank_account: {
-                    financial_connections: {
-                      permissions: ['payment_method'] as ('payment_method' | 'balances' | 'ownership' | 'transactions')[]
-                    },
-                    verification_method: 'automatic' as const
-                  }
-                }
-              }
-            : {}),
-          line_items: lineItems,
-          // {CHECKOUT_SESSION_ID} is replaced by Stripe on redirect — used to sync paid status
-          // even if the webhook endpoint is delayed or misconfigured.
-          success_url: `${appOrigin()}/?stripe_pay=success&documentId=${encodeURIComponent(documentId)}&session_id={CHECKOUT_SESSION_ID}`,
-          cancel_url: `${appOrigin()}/?stripe_pay=cancel&documentId=${encodeURIComponent(documentId)}`,
-          customer_email: customerEmail || undefined,
-          metadata: payMeta,
-          payment_intent_data: {
-            metadata: payMeta
-          }
-        },
-        { stripeAccount: integration.accountId }
-      );
-
-      const previousSessionId =
-        payMethod === 'card'
-          ? String(doc.stripeCardCheckoutSessionId || '')
-          : String(doc.stripeCheckoutSessionId || '');
-      if (previousSessionId && previousSessionId !== session.id) {
-        try {
-          await stripe.checkout.sessions.expire(
-            previousSessionId,
-            {},
-            { stripeAccount: integration.accountId }
-          );
-        } catch (err) {
-          console.warn('[stripe] could not expire previous pay link', previousSessionId, err);
-        }
-      }
-
-      const now = new Date().toISOString();
-      await docRef.set(
-        {
-          paymentStatus: doc.paymentStatus === 'paid' ? 'paid' : 'pending',
-          ...(payMethod === 'card'
-            ? {
-                stripeCardCheckoutSessionId: session.id,
-                stripeCardCheckoutUrl: session.url || null
-              }
-            : {
-                stripeCheckoutSessionId: session.id,
-                stripeCheckoutUrl: session.url || null
-              }),
-          stripeConnectedAccountId: integration.accountId,
-          updatedAt: now
-        },
-        { merge: true }
-      );
-
-      res.json({
-        url: session.url,
-        sessionId: session.id,
-        accountId: integration.accountId
+        method: req.body?.method
       });
+      res.json(opened);
     })
   );
 

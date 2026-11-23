@@ -311,9 +311,12 @@ export interface CustomerDocument {
   paymentReference?: string;
   stripeCheckoutSessionId?: string;
   stripeCheckoutUrl?: string;
+  /** Lasting NurseryOS pay address. Stripe's own page expires after 24 hours. */
+  stripePayToken?: string;
   /** Card checkout, separate from the bank link so the fee is not charged on ACH. */
   stripeCardCheckoutSessionId?: string;
   stripeCardCheckoutUrl?: string;
+  stripeCardPayToken?: string;
   stripeCardFeeCents?: number;
   stripeAppliedSessionIds?: string[];
   stripePaymentIntentId?: string;

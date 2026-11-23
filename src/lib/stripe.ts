@@ -150,6 +150,13 @@ export async function disconnectStripe(tenantId: string): Promise<void> {
   if (!res.ok) throw new Error((data as any)?.error || 'Failed to disconnect Stripe.');
 }
 
+/** Address on the invoice email. It stays valid after the Stripe page expires. */
+export function invoicePayPageUrl(token: string | null | undefined): string | null {
+  const trimmed = String(token || '').trim();
+  if (!trimmed || typeof window === 'undefined') return null;
+  return `${window.location.origin.replace(/\/$/, '')}/pay/${encodeURIComponent(trimmed)}`;
+}
+
 export async function createInvoiceCheckout(params: {
   tenantId: string;
   documentId: string;
@@ -162,8 +169,9 @@ export async function createInvoiceCheckout(params: {
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error || 'Failed to create Stripe checkout.');
-  if (!data?.url) throw new Error('No checkout URL returned.');
-  return { url: String(data.url), sessionId: String(data.sessionId || '') };
+  const url = String(data?.durableUrl || data?.url || '');
+  if (!url) throw new Error('No checkout URL returned.');
+  return { url, sessionId: String(data.sessionId || '') };
 }
 
 /** Sync invoice paid status after Checkout redirect (or when webhook is delayed/missing). */

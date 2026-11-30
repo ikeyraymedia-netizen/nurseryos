@@ -2021,6 +2021,8 @@ const extra = {
     emailCustomer: 'Enviar correo al cliente',
     selectOrderEmail: 'Seleccionar pedido para correo',
     downloadPullSheetTitle: 'Descargar PDF imprimible de hoja de extracción',
+    choosePullSheetOrder: 'Camión completo o un pedido',
+    pullSheetWholeTruck: 'Camión completo',
     textVendors: 'Enviar a proveedores',
     textVendorsTitle: 'Listas para enviar a proveedores',
     textVendorsHint:

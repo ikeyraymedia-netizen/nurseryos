@@ -2002,6 +2002,8 @@ const extra = {
     emailCustomer: 'Email customer',
     selectOrderEmail: 'Select order to email',
     downloadPullSheetTitle: 'Download printable pull sheet PDF',
+    choosePullSheetOrder: 'Whole truck or one order',
+    pullSheetWholeTruck: 'Whole truck',
     textVendors: 'Text vendors',
     textVendorsTitle: 'Text vendor pull lists',
     textVendorsHint:

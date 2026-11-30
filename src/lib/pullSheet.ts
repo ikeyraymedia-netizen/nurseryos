@@ -560,9 +560,16 @@ export function downloadTruckPullSheetPdf(params: {
   truck: Truck;
   orders: CustomerOrder[];
   nurseryName?: string;
+  /** When set, the sheet is only that order. */
+  orderId?: string;
 }): void {
-  const { truck, orders, nurseryName = 'NurseryOS' } = params;
-  const truckOrders = truckCustomerOrders(orders, truck);
+  const { truck, orders, nurseryName = 'NurseryOS', orderId } = params;
+  const truckOrders = truckCustomerOrders(orders, truck).filter((order) =>
+    orderId ? order.id === orderId : true
+  );
+  if (truckOrders.length === 0) {
+    throw new Error('That order is not on this truck.');
+  }
   const orderIds = truckOrderIds(truck);
 
   const pdf = new jsPDF('p', 'pt', 'letter');
@@ -602,13 +609,18 @@ export function downloadTruckPullSheetPdf(params: {
   write('PULL SHEET', { size: 16, bold: true, color: [6, 78, 59] });
   write(nurseryName, { size: 11, bold: true });
   write(truck.name, { size: 13, bold: true });
+  const onlyOrder = truckOrders.length === 1 ? truckOrders[0] : null;
+  if (onlyOrder) {
+    const ref = orderRefLabel(onlyOrder);
+    write([onlyOrder.customerName, ref].filter(Boolean).join(' · '), { size: 12, bold: true });
+  }
 
   const meta = [
     truck.loadingDate ? `Loading: ${truck.loadingDate}` : null,
     truck.owner ? `Owner: ${truck.owner}` : null,
     truck.truckType ? `Type: ${truck.truckType}` : null,
     truck.carrier ? `Carrier: ${truck.carrier}` : null,
-    `Orders: ${truckOrders.length}`,
+    onlyOrder ? null : `Orders: ${truckOrders.length}`,
     `Printed: ${new Date().toLocaleString()}`
   ].filter(Boolean) as string[];
 
@@ -675,7 +687,10 @@ export function downloadTruckPullSheetPdf(params: {
   y += 4;
   write(`Total plants to pull: ${totalQty}`, { size: 10, bold: true });
 
-  const safeName = truck.name.replace(/[^\w\-]+/g, '_').slice(0, 40) || 'truck';
+  const nameSource = onlyOrder
+    ? [onlyOrder.customerName, orderRefLabel(onlyOrder)].filter(Boolean).join(' ')
+    : truck.name;
+  const safeName = nameSource.replace(/[^\w\-]+/g, '_').slice(0, 40) || 'truck';
   const datePart = truck.loadingDate || new Date().toISOString().slice(0, 10);
   pdf.save(`pull-sheet-${safeName}-${datePart}.pdf`);
 }

@@ -130,6 +130,7 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
   const [invoiceOrder, setInvoiceOrder] = useState<CustomerOrder | null>(null);
   const [showInvoiceMenu, setShowInvoiceMenu] = useState(false);
   const [pullSheetBusy, setPullSheetBusy] = useState(false);
+  const [showPullSheetMenu, setShowPullSheetMenu] = useState(false);
   const [vendorPullLists, setVendorPullLists] = useState<VendorPullList[] | null>(null);
   const [vendorPullScope, setVendorPullScope] = useState<'truck' | 'day'>('day');
   const [copiedVendorKey, setCopiedVendorKey] = useState<string | null>(null);
@@ -162,14 +163,15 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
     });
   };
 
-  function handleDownloadPullSheet() {
+  function handleDownloadPullSheet(orderId?: string) {
+    setShowPullSheetMenu(false);
     setPullSheetBusy(true);
     try {
-      const sheetOrders = truckCustomerOrders(orders, truck);
       downloadTruckPullSheetPdf({
         truck,
-        orders: sheetOrders,
-        nurseryName
+        orders,
+        nurseryName,
+        orderId
       });
     } catch (err) {
       console.error('Pull sheet PDF failed:', err);
@@ -871,16 +873,68 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 self-start md:self-center">
-            <button
-              type="button"
-              disabled={pullSheetBusy || truckOrders.length === 0}
-              onClick={handleDownloadPullSheet}
-              className="inline-flex items-center px-4 py-2 rounded-xl text-xs font-black bg-white hover:bg-ink-50 text-ink-950 transition-colors border border-ink-200 shadow-sm font-sans disabled:opacity-50"
-              title={t('trucksExtra.downloadPullSheetTitle')}
-            >
-              <Printer className="h-3.5 w-3.5 mr-1.5" />
-              {pullSheetBusy ? t('trucks.preparing') : t('trucks.pullSheetPdf')}
-            </button>
+            {truckOrders.length <= 1 ? (
+              <button
+                type="button"
+                disabled={pullSheetBusy || truckOrders.length === 0}
+                onClick={() => {
+                  if (truckOrders[0]) handleDownloadPullSheet(truckOrders[0].id);
+                }}
+                className="inline-flex items-center px-4 py-2 rounded-xl text-xs font-black bg-white hover:bg-ink-50 text-ink-950 transition-colors border border-ink-200 shadow-sm font-sans disabled:opacity-50"
+                title={t('trucksExtra.downloadPullSheetTitle')}
+              >
+                <Printer className="h-3.5 w-3.5 mr-1.5" />
+                {pullSheetBusy ? t('trucks.preparing') : t('trucks.pullSheetPdf')}
+              </button>
+            ) : (
+              <div className="relative">
+                <button
+                  type="button"
+                  disabled={pullSheetBusy}
+                  onClick={() => {
+                    setShowInvoiceMenu(false);
+                    setShowPullSheetMenu((open) => !open);
+                  }}
+                  className="inline-flex items-center px-4 py-2 rounded-xl text-xs font-black bg-white hover:bg-ink-50 text-ink-950 transition-colors border border-ink-200 shadow-sm font-sans disabled:opacity-50"
+                  title={t('trucksExtra.downloadPullSheetTitle')}
+                >
+                  <Printer className="h-3.5 w-3.5 mr-1.5" />
+                  {pullSheetBusy ? t('trucks.preparing') : t('trucks.pullSheetPdf')}
+                  <ChevronDown className="h-3.5 w-3.5 ml-1" />
+                </button>
+                {showPullSheetMenu && (
+                  <div className="absolute right-0 mt-1 min-w-[240px] max-w-[320px] rounded-xl border border-slate-200 bg-white shadow-xl z-20 overflow-hidden">
+                    <p className="px-3 py-2 text-[10px] font-bold uppercase tracking-wide text-slate-500 border-b border-slate-100">
+                      {t('trucksExtra.choosePullSheetOrder')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadPullSheet()}
+                      className="w-full text-left px-3 py-2.5 text-xs font-bold text-ink-900 hover:bg-ink-50 border-b border-slate-100"
+                    >
+                      {t('trucksExtra.pullSheetWholeTruck')}
+                    </button>
+                    {truckOrders.map((order) => (
+                      <button
+                        key={order.id}
+                        type="button"
+                        onClick={() => handleDownloadPullSheet(order.id)}
+                        className="w-full text-left px-3 py-2.5 text-xs hover:bg-ink-50 border-b border-slate-50 last:border-b-0"
+                      >
+                        <span className="font-bold text-gray-900 block break-words leading-snug">
+                          {order.customerName}
+                        </span>
+                        {orderRefLabel(order) && (
+                          <span className="text-[10px] text-gray-500 font-mono">
+                            {orderRefLabel(order)}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {permissions.canTextVendors && (
               <button

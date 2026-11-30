@@ -8,6 +8,16 @@ import {
   isFirebaseAdminConfigured,
   verifyFirebaseIdToken
 } from './firebaseAdmin';
+import {
+  nurseryFieldsFromQboPayments,
+  previouslySyncedInvoiceCash,
+  qboCashForInvoice,
+  recordedInvoiceCash,
+  roundMoney,
+  splitReceivePayment,
+  unsyncedInvoiceCash,
+  type QboPaymentLike
+} from '../src/lib/qboPaymentSplit';
 
 const INTUIT_AUTHORIZE = 'https://appcenter.intuit.com/connect/oauth2';
 const INTUIT_TOKEN = 'https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer';
@@ -1378,25 +1388,10 @@ async function getCreditCardAccountId(tenantId: string): Promise<string | null> 
   }
 }
 
-/** Cash recorded on the invoice. A fully paid invoice with no stored amount used its total. */
-function recordedInvoicePaidDollars(doc: any): number {
-  if (typeof doc?.stripePaidAmountCents === 'number' && Number.isFinite(doc.stripePaidAmountCents)) {
-    return Math.round(Number(doc.stripePaidAmountCents)) / 100;
-  }
-  if (String(doc?.paymentStatus || '') === 'paid') return Number(doc?.grandTotal) || 0;
-  return 0;
-}
-
-/**
- * Dollars already sent to QuickBooks. A linked payment with no stored amount was a full payment,
- * so it is not sent again.
- */
-function previouslySyncedInvoicePayment(doc: any, recorded: number): number {
-  if (typeof doc?.qboSyncedPaymentAmount === 'number' && Number.isFinite(doc.qboSyncedPaymentAmount)) {
-    return Number(doc.qboSyncedPaymentAmount);
-  }
-  if (doc?.qboPaymentId && String(doc?.paymentStatus || '') === 'paid') return recorded;
-  return 0;
+function linkedQboPaymentId(invoice: any): string | null {
+  const linked = Array.isArray(invoice?.LinkedTxn) ? invoice.LinkedTxn : [];
+  const payment = linked.find((lt: any) => lt?.TxnType === 'Payment' && lt?.TxnId);
+  return payment ? String(payment.TxnId) : null;
 }
 
 /**
@@ -1436,23 +1431,14 @@ export async function syncPaidInvoicePaymentToQbo(
   if (doc.type !== 'invoice') {
     return { synced: false, skipped: true, reason: 'not_invoice' };
   }
-  let recorded = recordedInvoicePaidDollars(doc);
-  if (recorded <= 0.009) {
+  let recordedInfo = recordedInvoiceCash(doc);
+  if (recordedInfo.amount <= 0.009) {
     await new Promise((resolve) => setTimeout(resolve, 400));
     const retried = await docRef.get();
     doc = retried.data() || doc;
-    recorded = recordedInvoicePaidDollars(doc);
+    recordedInfo = recordedInvoiceCash(doc);
   }
-  const previouslySynced = previouslySyncedInvoicePayment(doc, recorded);
-  if (recorded - previouslySynced <= 0.009) {
-    if (doc.qboPaymentId || previouslySynced > 0.009) {
-      return {
-        synced: true,
-        skipped: true,
-        reason: 'already_synced',
-        qboPaymentId: doc.qboPaymentId ? String(doc.qboPaymentId) : undefined
-      };
-    }
+  if (recordedInfo.amount <= 0.009) {
     return { synced: false, skipped: true, reason: 'not_paid' };
   }
 
@@ -1483,52 +1469,124 @@ export async function syncPaidInvoicePaymentToQbo(
     throw Object.assign(new Error('QuickBooks invoice is missing a customer.'), { status: 400 });
   }
 
-  let amount = Math.round((recorded - previouslySynced) * 100) / 100;
-
+  const linkedPaymentIds = (Array.isArray(invoice.LinkedTxn) ? invoice.LinkedTxn : [])
+    .filter((linked: any) => linked?.TxnType === 'Payment' && linked?.TxnId)
+    .map((linked: any) => String(linked.TxnId));
+  const qboPayments = linkedPaymentIds.length
+    ? await fetchQboEntitiesById(tenantId, 'Payment', linkedPaymentIds)
+    : [];
+  const qboCash = qboCashForInvoice(invoice, qboPayments as QboPaymentLike[]);
+  const previouslySynced = previouslySyncedInvoiceCash(doc, recordedInfo.amount);
+  const cash = unsyncedInvoiceCash({
+    recorded: recordedInfo.amount,
+    explicit: recordedInfo.explicit,
+    previouslySynced,
+    qboCash
+  });
   const balance = invoice.Balance != null ? Number(invoice.Balance) : null;
-  if (balance != null && Number.isFinite(balance)) {
-    if (balance <= 0.009) {
-      const now = new Date().toISOString();
-      await docRef.set(
-        {
-          qboPaymentSyncedAt: now,
-          qboPaymentNote: 'Invoice already paid in QuickBooks',
-          qboSyncedPaymentAmount: Math.round(recorded * 100) / 100,
-          updatedAt: now
-        },
-        { merge: true }
-      );
-      return { synced: true, skipped: true, reason: 'already_paid_in_qbo' };
-    }
-    if (amount > balance + 0.01) {
-      amount = balance;
-    }
+  if (cash <= 0.009) {
+    const existingPaymentId = linkedQboPaymentId(invoice);
+    const alreadyThere = Boolean(
+      doc.qboPaymentId || existingPaymentId || qboCash > 0.009 || previouslySynced > 0.009
+    );
+    if (!alreadyThere) return { synced: false, skipped: true, reason: 'not_paid' };
+    const now = new Date().toISOString();
+    const closed = balance != null && Number.isFinite(balance) && balance <= 0.009;
+    await docRef.set(
+      {
+        ...(existingPaymentId && !doc.qboPaymentId ? { qboPaymentId: existingPaymentId } : {}),
+        qboPaymentSyncedAt: now,
+        ...(closed ? { qboPaymentNote: null } : {}),
+        ...(recordedInfo.explicit
+          ? { qboSyncedPaymentAmount: roundMoney(Math.max(previouslySynced, qboCash)) }
+          : {}),
+        updatedAt: now
+      },
+      { merge: true }
+    );
+    return {
+      synced: true,
+      skipped: true,
+      reason: doc.qboPaymentId ? 'already_synced' : 'already_paid_in_qbo',
+      ...((doc.qboPaymentId || existingPaymentId)
+        ? { qboPaymentId: String(doc.qboPaymentId || existingPaymentId) }
+        : {})
+    };
   }
 
-  if (!Number.isFinite(amount) || amount <= 0) {
+  const split = splitReceivePayment(cash, balance != null && Number.isFinite(balance) ? balance : null);
+  if (split.total <= 0.009) {
     return { synced: false, skipped: true, reason: 'invalid_amount' };
   }
 
-  const rounded = Math.round(amount * 100) / 100;
+  const syncedCash = roundMoney(Math.max(previouslySynced, qboCash) + split.total);
+  const invoiceTotal = roundMoney(Number(doc.grandTotal) || 0);
+  const overpaidAmount = roundMoney(Math.max(0, syncedCash - invoiceTotal));
+
+  // The invoice is already closed. Add the extra onto the payment QuickBooks
+  // already has so it shows as credit, instead of a second payment.
+  if (split.applied <= 0.009 && split.unapplied > 0.009 && qboPayments.length > 0) {
+    const existing =
+      qboPayments.find((payment) => String(payment.Id || '') === String(doc.qboPaymentId || '')) ||
+      qboPayments.find((payment) => paymentOwnerInvoiceId(payment) === String(invoice.Id)) ||
+      qboPayments[0];
+    const currentTotal = roundMoney(Number(existing?.TotalAmt) || 0);
+    if (existing?.Id && currentTotal > 0.009) {
+      try {
+        const raised = await qboRequest<any>(tenantId, 'POST', '/payment?minorversion=65', {
+          Id: String(existing.Id),
+          SyncToken: String((existing as { SyncToken?: string }).SyncToken ?? '0'),
+          sparse: true,
+          CustomerRef:
+            (existing as { CustomerRef?: { value?: string } }).CustomerRef?.value
+              ? (existing as { CustomerRef: { value: string } }).CustomerRef
+              : { value: customerId },
+          TotalAmt: roundMoney(currentTotal + split.unapplied),
+          ...(Array.isArray(existing.Line) && existing.Line.length ? { Line: existing.Line } : {})
+        });
+        const paymentId = raised?.Payment?.Id ? String(raised.Payment.Id) : String(existing.Id);
+        const now = new Date().toISOString();
+        await docRef.set(
+          {
+            qboPaymentId: paymentId,
+            qboPaymentSyncedAt: now,
+            qboPaymentSyncedByUserId: opts?.uid || 'system',
+            qboPaymentNote: null,
+            qboSyncedPaymentAmount: syncedCash,
+            overpaidAmount,
+            updatedAt: now
+          },
+          { merge: true }
+        );
+        return { synced: true, qboPaymentId: paymentId };
+      } catch (err) {
+        console.warn(
+          '[quickbooks] could not add the overpayment to the existing payment',
+          err instanceof Error ? err.message : err
+        );
+      }
+    }
+  }
+
   const txnDate = String(doc.paidAt || new Date().toISOString()).slice(0, 10);
   const method = String(doc.paymentMethod || 'payment');
-  const refNum = String(
-    doc.paymentReference || doc.stripePaymentIntentId || doc.documentNumber || ''
-  )
+  const refNum = String(doc.paymentReference || doc.stripePaymentIntentId || '')
     .trim()
     .slice(0, 21);
   const privateNote = `NurseryOS · ${method}${
     doc.stripePaymentIntentId ? ` · ${doc.stripePaymentIntentId}` : ''
-  }`.slice(0, 4000);
+  }${split.unapplied > 0.009 ? ` · $${split.unapplied.toFixed(2)} credit` : ''}`.slice(0, 4000);
 
-  const paymentBody = {
-    TotalAmt: rounded,
+  const paymentBody: Record<string, unknown> = {
+    TotalAmt: split.total,
     CustomerRef: { value: customerId },
     TxnDate: txnDate,
-    PrivateNote: privateNote,
-    Line: [
+    PrivateNote: privateNote
+  };
+  if (split.applied > 0.009) {
+    paymentBody.Line = [
       {
-        Amount: rounded,
+        Amount: split.applied,
         LinkedTxn: [
           {
             TxnId: qboInvoiceId,
@@ -1536,8 +1594,8 @@ export async function syncPaidInvoicePaymentToQbo(
           }
         ]
       }
-    ]
-  };
+    ];
+  }
   let created: any;
   try {
     created = await qboRequest<any>(tenantId, 'POST', '/payment?minorversion=65', {
@@ -1564,7 +1622,8 @@ export async function syncPaidInvoicePaymentToQbo(
       qboPaymentSyncedAt: now,
       qboPaymentSyncedByUserId: opts?.uid || 'system',
       qboPaymentNote: null,
-      qboSyncedPaymentAmount: Math.round((previouslySynced + rounded) * 100) / 100,
+      qboSyncedPaymentAmount: syncedCash,
+      overpaidAmount,
       updatedAt: now
     },
     { merge: true }
@@ -1597,8 +1656,10 @@ export async function syncPaidInvoicePaymentBatchToQbo(
     qboInvoiceId: string;
     amount: number;
     customerId: string;
+    syncedBase: number;
   };
   const lines: ReadyLine[] = [];
+  const ownPaymentIds: string[] = [];
   let txnDate = new Date().toISOString().slice(0, 10);
   let method = 'payment';
   let refNum = '';
@@ -1621,7 +1682,6 @@ export async function syncPaidInvoicePaymentBatchToQbo(
         return { synced: false, skipped: true, reason: 'not_paid' };
       }
     }
-    if (data.qboPaymentId) continue;
     let qboInvoiceId = String(data.qboInvoiceId || '').trim();
     if (!qboInvoiceId && opts?.uid) {
       await pushDocumentToQboInternal(tenantId, documentId, opts.uid);
@@ -1647,28 +1707,50 @@ export async function syncPaidInvoicePaymentBatchToQbo(
     if (!customerId) {
       throw Object.assign(new Error('QuickBooks invoice is missing a customer.'), { status: 400 });
     }
-    let amount =
-      typeof data.stripePaidAmountCents === 'number' && Number.isFinite(data.stripePaidAmountCents)
-        ? Math.round(Number(data.stripePaidAmountCents)) / 100
-        : Number(data.grandTotal) || 0;
+    const recordedInfo = recordedInvoiceCash(data);
+    const linkedPaymentIds = (Array.isArray(invoice.LinkedTxn) ? invoice.LinkedTxn : [])
+      .filter((linked: any) => linked?.TxnType === 'Payment' && linked?.TxnId)
+      .map((linked: any) => String(linked.TxnId));
+    const qboPayments = linkedPaymentIds.length
+      ? await fetchQboEntitiesById(tenantId, 'Payment', linkedPaymentIds)
+      : [];
+    const qboCash = qboCashForInvoice(invoice, qboPayments as QboPaymentLike[]);
+    const previouslySynced = previouslySyncedInvoiceCash(data, recordedInfo.amount);
+    const cash = unsyncedInvoiceCash({
+      recorded: recordedInfo.amount,
+      explicit: recordedInfo.explicit,
+      previouslySynced,
+      qboCash
+    });
     const balance = invoice.Balance != null ? Number(invoice.Balance) : null;
-    if (balance != null && Number.isFinite(balance)) {
-      if (balance <= 0.009) {
+    const split = splitReceivePayment(cash, balance != null && Number.isFinite(balance) ? balance : null);
+    if (split.total <= 0.009) {
+      if (balance != null && Number.isFinite(balance) && balance <= 0.009) {
         const now = new Date().toISOString();
+        const existingPaymentId = linkedQboPaymentId(invoice);
         await docRef.set(
           {
+            ...(existingPaymentId ? { qboPaymentId: existingPaymentId } : {}),
             qboPaymentSyncedAt: now,
-            qboPaymentNote: 'Invoice already paid in QuickBooks',
+            qboPaymentNote: existingPaymentId ? null : 'Invoice already paid in QuickBooks',
             updatedAt: now
           },
           { merge: true }
         );
-        continue;
       }
-      if (amount > balance + 0.01) amount = balance;
+      continue;
     }
-    if (!Number.isFinite(amount) || amount <= 0) continue;
-    lines.push({ documentId, qboInvoiceId, amount, customerId });
+    if (split.unapplied > 0.009) {
+      ownPaymentIds.push(documentId);
+      continue;
+    }
+    lines.push({
+      documentId,
+      qboInvoiceId,
+      amount: split.applied,
+      customerId,
+      syncedBase: roundMoney(Math.max(previouslySynced, qboCash))
+    });
     if (data.paidAt) txnDate = String(data.paidAt).slice(0, 10);
     if (data.paymentMethod) method = String(data.paymentMethod);
     if (!refNum && data.paymentReference) {
@@ -1677,12 +1759,23 @@ export async function syncPaidInvoicePaymentBatchToQbo(
   }
 
   if (lines.length === 0) {
-    return { synced: true, skipped: true, reason: 'already_synced' };
+    if (ownPaymentIds.length === 0) {
+      return { synced: true, skipped: true, reason: 'already_synced' };
+    }
+    let lastId: string | undefined;
+    for (const documentId of ownPaymentIds) {
+      const one = await syncPaidInvoicePaymentToQbo(tenantId, documentId, opts);
+      if (!one.synced && one.reason !== 'already_synced' && one.reason !== 'already_paid_in_qbo') {
+        return one;
+      }
+      lastId = one.qboPaymentId || lastId;
+    }
+    return { synced: true, qboPaymentId: lastId };
   }
   const customerIds = new Set(lines.map((line) => line.customerId));
-  if (customerIds.size > 1) {
+  if (customerIds.size > 1 || ownPaymentIds.length > 0) {
     let lastId: string | undefined;
-    for (const documentId of lines.map((line) => line.documentId)) {
+    for (const documentId of [...lines.map((line) => line.documentId), ...ownPaymentIds]) {
       const one = await syncPaidInvoicePaymentToQbo(tenantId, documentId, opts);
       if (!one.synced && one.reason !== 'already_synced' && one.reason !== 'already_paid_in_qbo') {
         return one;
@@ -1737,6 +1830,7 @@ export async function syncPaidInvoicePaymentBatchToQbo(
           qboPaymentSyncedAt: now,
           qboPaymentSyncedByUserId: opts?.uid || 'system',
           qboPaymentNote: null,
+          qboSyncedPaymentAmount: roundMoney(line.syncedBase + line.amount),
           updatedAt: now
         },
         { merge: true }
@@ -2945,36 +3039,25 @@ export async function syncQboInvoicePayments(
     const invoices = [...invoiceById.values()].filter(
       (inv) => inv?.Id && inv.status !== 'Deleted'
     );
-    const overpaidById = await computeQboOverpayments(tenantId, invoices, knownPayments);
+    await computeQboOverpayments(tenantId, invoices, knownPayments);
 
     let markedPaid = 0;
     for (const invoice of invoices) {
-      const balance = Number(invoice.Balance);
-      const total = Number(invoice.TotalAmt);
-      const paidInQbo = Number.isFinite(balance) && balance <= 0.009 && total > 0;
-      const overpaid = overpaidById.get(String(invoice.Id)) || 0;
-
+      const payments = (Array.isArray(invoice.LinkedTxn) ? invoice.LinkedTxn : [])
+        .filter((linked: any) => linked?.TxnType === 'Payment' && knownPayments.has(String(linked.TxnId)))
+        .map((linked: any) => knownPayments.get(String(linked.TxnId)) as QboPaymentLike);
       const matches = await docs.where('qboInvoiceId', '==', String(invoice.Id)).limit(5).get();
       for (const snap of matches.docs) {
         const doc = snap.data() || {};
         if (doc.type !== 'invoice') continue;
-        const update: Record<string, any> = {};
-        const now = new Date().toISOString();
-        if (paidInQbo && String(doc.paymentStatus || '') !== 'paid') {
-          const link = invoice.InvoiceLink || invoice.invoiceLink;
-          Object.assign(update, {
-            paymentStatus: 'paid',
-            paidAt: now,
-            paymentMethod: 'quickbooks',
-            ...(link ? { qboInvoiceLink: String(link).trim() } : {})
-          });
+        const update = nurseryFieldsFromQboPayments(doc, invoice, payments);
+        const link = invoice.InvoiceLink || invoice.invoiceLink;
+        if (link && update.paymentStatus === 'paid') update.qboInvoiceLink = String(link).trim();
+        if (update.paymentStatus === 'paid' && String(doc.paymentStatus || '') !== 'paid') {
           markedPaid += 1;
         }
-        if (Math.abs((Number(doc.overpaidAmount) || 0) - overpaid) > 0.009) {
-          update.overpaidAmount = overpaid > 0 ? overpaid : 0;
-        }
         if (Object.keys(update).length > 0) {
-          await snap.ref.set({ ...update, updatedAt: now }, { merge: true });
+          await snap.ref.set({ ...update, updatedAt: new Date().toISOString() }, { merge: true });
         }
       }
     }
@@ -3416,49 +3499,30 @@ export function registerQuickbooksRoutes(app: Express) {
 
       const balance = Number(invoice.Balance);
       const totalAmt = Number(invoice.TotalAmt);
-      const paidInQbo =
-        (Number.isFinite(balance) && balance <= 0.009) ||
-        (Number.isFinite(totalAmt) && totalAmt > 0 && Number.isFinite(balance) && balance <= 0.009);
-
       const link = invoice.InvoiceLink || invoice.invoiceLink;
       const qboInvoiceLink = link ? String(link).trim() : doc.qboInvoiceLink || null;
-      const now = new Date().toISOString();
-      const overpaidAmount =
-        (await computeQboOverpayments(tenantId, [invoice], new Map())).get(String(invoice.Id)) || 0;
-      const overpaidUpdate =
-        Math.abs((Number(doc.overpaidAmount) || 0) - overpaidAmount) > 0.009
-          ? { overpaidAmount }
-          : {};
-
-      if (paidInQbo && String(doc.paymentStatus || '') !== 'paid') {
-        await docRef.set(
-          {
-            paymentStatus: 'paid',
-            paidAt: now,
-            paymentMethod: 'quickbooks',
-            qboInvoiceLink: qboInvoiceLink || null,
-            ...overpaidUpdate,
-            updatedAt: now
-          },
-          { merge: true }
-        );
-      } else if (
-        (qboInvoiceLink && qboInvoiceLink !== doc.qboInvoiceLink) ||
-        Object.keys(overpaidUpdate).length > 0
-      ) {
-        await docRef.set(
-          { ...(qboInvoiceLink ? { qboInvoiceLink } : {}), ...overpaidUpdate, updatedAt: now },
-          { merge: true }
-        );
+      const knownPayments = new Map<string, any>();
+      await computeQboOverpayments(tenantId, [invoice], knownPayments);
+      const payments = [...knownPayments.values()] as QboPaymentLike[];
+      const fields = nurseryFieldsFromQboPayments(doc, invoice, payments);
+      if (qboInvoiceLink && qboInvoiceLink !== doc.qboInvoiceLink) {
+        fields.qboInvoiceLink = qboInvoiceLink;
       }
+      if (Object.keys(fields).length > 0) {
+        await docRef.set({ ...fields, updatedAt: new Date().toISOString() }, { merge: true });
+      }
+      const paymentStatus = String(fields.paymentStatus || doc.paymentStatus || 'unpaid');
+      const overpaidAmount = Number(
+        fields.overpaidAmount != null ? fields.overpaidAmount : doc.overpaidAmount || 0
+      );
 
       res.json({
         overpaidAmount,
-        paid: paidInQbo || String(doc.paymentStatus || '') === 'paid',
+        paid: paymentStatus === 'paid',
         balance: Number.isFinite(balance) ? balance : null,
         totalAmt: Number.isFinite(totalAmt) ? totalAmt : null,
         qboInvoiceLink: qboInvoiceLink || null,
-        paymentStatus: paidInQbo ? 'paid' : String(doc.paymentStatus || 'unpaid')
+        paymentStatus
       });
     })
   );

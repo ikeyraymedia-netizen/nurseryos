@@ -449,6 +449,45 @@ function checkoutAmountMeta(session: Stripe.Checkout.Session): {
   };
 }
 
+/** Customer submitted a bank payment that Stripe has not settled yet. */
+async function markDocumentPaymentPending(tenantId: string, documentId: string) {
+  const ref = getAdminDb().doc(`tenants/${tenantId}/documents/${documentId}`);
+  const snap = await ref.get();
+  if (!snap.exists) return;
+  const data = snap.data() || {};
+  if (data.paymentStatus === 'paid' || data.paymentStatus === 'pending') return;
+  await ref.set(
+    {
+      paymentStatus: 'pending',
+      updatedAt: new Date().toISOString()
+    },
+    { merge: true }
+  );
+}
+
+async function clearStalePaymentPending(tenantId: string, documentId: string) {
+  const ref = getAdminDb().doc(`tenants/${tenantId}/documents/${documentId}`);
+  const snap = await ref.get();
+  if (!snap.exists) return;
+  const data = snap.data() || {};
+  if (data.paymentStatus !== 'pending') return;
+  await ref.set(
+    {
+      paymentStatus: 'unpaid',
+      updatedAt: new Date().toISOString()
+    },
+    { merge: true }
+  );
+}
+
+function checkoutPaymentIsProcessing(session: Stripe.Checkout.Session | null): boolean {
+  if (!session) return false;
+  const intent = session.payment_intent;
+  const intentStatus = intent && typeof intent === 'object' ? intent.status : null;
+  if (intentStatus === 'processing' || intentStatus === 'requires_action') return true;
+  return session.status === 'complete' && session.payment_status === 'unpaid';
+}
+
 async function markDocumentPaid(params: {
   tenantId: string;
   documentId: string;
@@ -830,6 +869,8 @@ export function registerStripeWebhookRoute(app: Express) {
               amountTotal: session.amount_total,
               ...checkoutAmountMeta(session)
             });
+          } else if (tenantId && documentId && session.payment_status === 'unpaid') {
+            await markDocumentPaymentPending(tenantId, documentId);
           }
         }
 
@@ -1200,7 +1241,6 @@ async function openInvoiceCheckout(params: {
   const now = new Date().toISOString();
   await docRef.set(
     {
-      paymentStatus: doc.paymentStatus === 'paid' ? 'paid' : 'pending',
       ...(payMethod === 'card'
         ? {
             stripeCardCheckoutSessionId: session.id,
@@ -1789,10 +1829,12 @@ export function registerStripeRoutes(app: Express) {
         const preferred = checkoutSessionId
           ? await retrieveCheckoutSession(stripe, checkoutSessionId, connectedAccountId)
           : null;
-        const intent = preferred?.payment_intent;
-        const intentStatus =
-          intent && typeof intent === 'object' ? intent.status : null;
-        const processing = intentStatus === 'processing';
+        const processing = checkoutPaymentIsProcessing(preferred);
+        if (processing) {
+          await markDocumentPaymentPending(tenantId, documentId);
+        } else {
+          await clearStalePaymentPending(tenantId, documentId);
+        }
         res.json({
           paid: false,
           paymentStatus: processing ? 'processing' : preferred?.payment_status || 'unpaid',

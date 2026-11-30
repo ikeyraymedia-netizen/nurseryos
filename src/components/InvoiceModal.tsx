@@ -52,6 +52,8 @@ import {
   stampCustomerDocumentEmailed,
   deleteCustomerDocument,
   markCustomerInvoicePaid,
+  correctCustomerInvoicePayment,
+  paidDateKey,
   paymentFieldsAfterInvoiceTotal,
   defaultDocumentNumber,
   isDocumentNumberTaken,
@@ -283,6 +285,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   /** Optimistic paid flag after Refresh payment status / confirm. */
   const [localMarkedPaid, setLocalMarkedPaid] = useState(false);
   const [showMarkPaid, setShowMarkPaid] = useState(false);
+  const [showEditPayment, setShowEditPayment] = useState(false);
   const [markingPaidBusy, setMarkingPaidBusy] = useState(false);
   /** When opened without existingDocument (e.g. from trucks), load saved invoice for payment status. */
   const [fetchedDocument, setFetchedDocument] = useState<CustomerDocument | null>(null);
@@ -3703,6 +3706,68 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
           }}
         />
       )}
+      {showEditPayment && paymentDocument && (
+        <MarkPaidModal
+          title={t('invoice.editPayment')}
+          subtitle={`${paymentDocument.documentNumber} · ${paymentDocument.billToName || paymentDocument.customerName}`}
+          amountLabel={t('paymentMethod.invoiceTotal', {
+            amount: `$${(paymentDocument.grandTotal || 0).toFixed(2)}`
+          })}
+          defaultAmount={amountPaid}
+          compareAmount={paymentDocument.grandTotal || 0}
+          initialMethod={paymentDocument.paymentMethod || 'check'}
+          initialReference={paymentDocument.paymentReference || ''}
+          initialPaidDate={paidDateKey(paymentDocument.paidAt)}
+          allowZero
+          amountHint={t('paymentMethod.correctAmountHint')}
+          confirmLabel={t('invoice.savePayment')}
+          busy={markingPaidBusy}
+          onCancel={() => setShowEditPayment(false)}
+          onConfirm={async (payment) => {
+            setMarkingPaidBusy(true);
+            try {
+              const applied = await correctCustomerInvoicePayment(paymentDocument, {
+                method: payment.method || 'check',
+                reference: payment.reference,
+                paidDate: payment.paidDate,
+                amount: payment.amount ?? 0
+              });
+              setLocalMarkedPaid(applied.paymentStatus === 'paid');
+              setLiveDocument({
+                ...paymentDocument,
+                paymentStatus: applied.paymentStatus,
+                paidAt: applied.paidAt || undefined,
+                paymentMethod: applied.stripePaidAmountCents > 0 ? payment.method : undefined,
+                paymentReference:
+                  applied.stripePaidAmountCents > 0 ? payment.reference : undefined,
+                stripePaidAmountCents: applied.stripePaidAmountCents,
+                overpaidAmount: applied.overpaidAmount
+              });
+              setShowEditPayment(false);
+              await logAuditEvent({
+                action: 'invoice.payment_corrected',
+                summary: `Corrected payment on ${paymentDocument.documentNumber} to $${applied.amountReceived.toFixed(2)}${
+                  payment.method ? ` via ${payment.method}` : ''
+                }${payment.reference ? ` (${payment.reference})` : ''}`,
+                meta: {
+                  documentId: paymentDocument.id,
+                  method: payment.method || null,
+                  reference: payment.reference || null,
+                  amount: applied.amountReceived
+                }
+              });
+              if (applied.amountReceived > amountPaid + 0.009) {
+                const qbMsg = await syncPaymentToQuickbooksIfPossible(paymentDocument.id);
+                if (qbMsg) setQbPushMessage(qbMsg);
+              }
+            } catch (err: any) {
+              alert(err?.message || t('invoice.editPaymentFailed'));
+            } finally {
+              setMarkingPaidBusy(false);
+            }
+          }}
+        />
+      )}
       {showFreightAllocation && (
         <div className="fixed inset-0 z-[70] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 print:hidden">
           <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
@@ -3821,6 +3886,9 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                       )}
                     </span>
                   )}
+                  <span className="block font-semibold mt-1 text-emerald-800">
+                    {t('invoice.paidStillEditable')}
+                  </span>
                 </>
               ) : amountPaid > 0.009 && paymentStatus !== 'pending' ? (
                 <>
@@ -4466,6 +4534,24 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
               <Download className="h-4 w-4" />
               <span>{t('invoice.exportPdf')}</span>
             </button>
+
+            {documentType === 'invoice' && amountPaid > 0.009 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!savedDocumentId || !paymentDocument) {
+                    alert(t('invoice.saveInvoiceFirst'));
+                    return;
+                  }
+                  setShowEditPayment(true);
+                }}
+                disabled={!savedDocumentId}
+                className="w-full py-2.5 px-4 bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-200 rounded-xl text-xs font-black shadow-sm transition-all flex items-center justify-center space-x-2 disabled:opacity-50"
+              >
+                <Check className="h-4 w-4" />
+                <span>{t('invoice.editPayment')}</span>
+              </button>
+            )}
 
             {documentType === 'invoice' && !isFullyPaid && (
               <button

@@ -1069,6 +1069,11 @@ const extra = {
       'A payment of ${{paid}} was received. Balance due is ${{balance}}.',
     markAsPaid: 'Mark as paid',
     markPaidFailed: 'Could not mark invoice as paid.',
+    editPayment: 'Edit payment',
+    savePayment: 'Save payment',
+    editPaymentFailed: 'Could not update this payment.',
+    paymentCorrected: 'Updated the payment on {{number}} to ${{amount}}.',
+    paidStillEditable: 'You can still change the invoice and save it.',
     paymentPendingBadge: 'Payment pending',
     docDetails: '{{docLabel}} Details',
     dateLabel: 'Date:',
@@ -1777,7 +1782,9 @@ const extra = {
     amountHint: 'Change this if the amount paid is different from the balance due.',
     amountShort: 'Less than the balance due. The rest stays open.',
     amountOver: 'More than the balance due. The extra is recorded as overpaid.',
-    amountInvalid: 'Enter the amount that was paid.'
+    amountInvalid: 'Enter the amount that was paid.',
+    invoiceTotal: 'Invoice total {{amount}}',
+    correctAmountHint: 'This replaces the payment on file. Use 0 to mark the invoice unpaid again.'
   },
   whatsNew: {
     title: 'Since you were last here',

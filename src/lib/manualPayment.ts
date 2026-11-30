@@ -20,6 +20,30 @@ export function billBalanceDue(bill: {
   return Math.max(0, Number(((Number(bill.grandTotal) || 0) - billAmountPaid(bill)).toFixed(2)));
 }
 
+/**
+ * Replace the cash recorded on an invoice. Amounts are dollars.
+ * Zero clears the payment and leaves the invoice open.
+ */
+export function setRecordedInvoicePayment(
+  grandTotal: number,
+  amount: number
+): {
+  paymentStatus: 'paid' | 'unpaid';
+  stripePaidAmountCents: number;
+  overpaidAmount: number;
+  amountReceived: number;
+} {
+  const totalCents = Math.round((Number(grandTotal) || 0) * 100);
+  const paidCents = Math.max(0, Math.round((Number(amount) || 0) * 100));
+  const over = (paidCents - totalCents) / 100;
+  return {
+    paymentStatus: paidCents > 0 && paidCents >= totalCents ? 'paid' : 'unpaid',
+    stripePaidAmountCents: paidCents,
+    overpaidAmount: over > 0.009 ? Number(over.toFixed(2)) : 0,
+    amountReceived: paidCents / 100
+  };
+}
+
 /** Apply one manual payment on top of cash already recorded. Amounts are dollars. */
 export function applyManualInvoicePayment(
   grandTotal: number,

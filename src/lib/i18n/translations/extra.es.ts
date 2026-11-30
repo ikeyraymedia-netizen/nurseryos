@@ -1082,6 +1082,11 @@ const extra = {
       'Se recibió un pago de ${{paid}}. El saldo pendiente es ${{balance}}.',
     markAsPaid: 'Marcar como pagado',
     markPaidFailed: 'No se pudo marcar la factura como pagada.',
+    editPayment: 'Editar pago',
+    savePayment: 'Guardar pago',
+    editPaymentFailed: 'No se pudo actualizar este pago.',
+    paymentCorrected: 'Se actualizó el pago de {{number}} a ${{amount}}.',
+    paidStillEditable: 'Todavía puede cambiar la factura y guardarla.',
     paymentPendingBadge: 'Pago pendiente',
     docDetails: 'Detalles de {{docLabel}}',
     dateLabel: 'Fecha:',
@@ -1793,7 +1798,9 @@ const extra = {
     amountHint: 'Cámbielo si el monto pagado es distinto al saldo pendiente.',
     amountShort: 'Menos que el saldo pendiente. El resto queda abierto.',
     amountOver: 'Más que el saldo pendiente. El extra se registra como pagado de más.',
-    amountInvalid: 'Ingrese el monto que se pagó.'
+    amountInvalid: 'Ingrese el monto que se pagó.',
+    invoiceTotal: 'Total de la factura {{amount}}',
+    correctAmountHint: 'Esto reemplaza el pago registrado. Use 0 para dejar la factura sin pagar.'
   },
   whatsNew: {
     title: 'Desde su última visita',

@@ -14,10 +14,20 @@ interface MarkPaidModalProps {
   amountLabel?: string;
   /** When set, the person can type the amount actually received. Defaults to this number. */
   defaultAmount?: number;
+  /** Compare the typed amount to this figure for the short / over note. Defaults to defaultAmount. */
+  compareAmount?: number;
+  initialMethod?: PaymentMethod;
+  initialReference?: string;
+  /** YYYY-MM-DD */
+  initialPaidDate?: string;
+  /** Zero is a valid amount and clears the recorded payment. */
+  allowZero?: boolean;
+  amountHint?: string;
+  confirmLabel?: string;
   busy?: boolean;
   onCancel: () => void;
   onConfirm: (payment: {
-    method: ManualPaymentMethod;
+    method: PaymentMethod;
     reference?: string;
     /** YYYY-MM-DD; may be in the future for scheduled payments. */
     paidDate?: string;
@@ -61,26 +71,33 @@ export function MarkPaidModal({
   subtitle,
   amountLabel,
   defaultAmount,
+  compareAmount,
+  initialMethod,
+  initialReference,
+  initialPaidDate,
+  allowZero,
+  amountHint,
+  confirmLabel,
   busy,
   onCancel,
   onConfirm
 }: MarkPaidModalProps) {
   const t = useT();
-  const [method, setMethod] = useState<ManualPaymentMethod>('check');
-  const [reference, setReference] = useState('');
-  const [paidDate, setPaidDate] = useState(localTodayKey);
+  const [method, setMethod] = useState<PaymentMethod>(initialMethod || 'check');
+  const [reference, setReference] = useState(initialReference || '');
+  const [paidDate, setPaidDate] = useState(initialPaidDate || localTodayKey);
   const [amountText, setAmountText] = useState(() =>
     defaultAmount != null ? moneyInput(defaultAmount) : ''
   );
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setMethod('check');
-    setReference('');
-    setPaidDate(localTodayKey());
+    setMethod(initialMethod || 'check');
+    setReference(initialReference || '');
+    setPaidDate(initialPaidDate || localTodayKey());
     setAmountText(defaultAmount != null ? moneyInput(defaultAmount) : '');
     setError(null);
-  }, [title, defaultAmount]);
+  }, [title, defaultAmount, initialMethod, initialReference, initialPaidDate]);
 
   const referenceRequired = method === 'check';
   const referenceLabel =
@@ -93,18 +110,18 @@ export function MarkPaidModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const ref = reference.trim();
-    if (referenceRequired && !ref) {
-      setError(t('paymentMethod.checkNumberRequired'));
-      return;
-    }
     let amount: number | undefined;
     if (defaultAmount != null) {
       const parsed = Number(amountText.replace(/[$,\s]/g, ''));
-      if (!Number.isFinite(parsed) || parsed <= 0) {
+      if (!Number.isFinite(parsed) || parsed < 0 || (!allowZero && parsed <= 0)) {
         setError(t('paymentMethod.amountInvalid'));
         return;
       }
       amount = Math.round(parsed * 100) / 100;
+    }
+    if (referenceRequired && !ref && !(allowZero && amount === 0)) {
+      setError(t('paymentMethod.checkNumberRequired'));
+      return;
     }
     setError(null);
     await onConfirm({
@@ -117,14 +134,19 @@ export function MarkPaidModal({
 
   const enteredAmount =
     defaultAmount == null ? null : Number(amountText.replace(/[$,\s]/g, ''));
+  const comparedTo = compareAmount != null ? compareAmount : defaultAmount;
   const amountNote =
-    enteredAmount == null || !Number.isFinite(enteredAmount)
+    enteredAmount == null || comparedTo == null || !Number.isFinite(enteredAmount)
       ? null
-      : enteredAmount + 0.009 < defaultAmount!
+      : enteredAmount + 0.009 < comparedTo
         ? t('paymentMethod.amountShort')
-        : enteredAmount > defaultAmount! + 0.009
+        : enteredAmount > comparedTo + 0.009
           ? t('paymentMethod.amountOver')
           : null;
+  const methods: PaymentMethod[] =
+    initialMethod && !METHODS.includes(initialMethod as ManualPaymentMethod)
+      ? [...METHODS, initialMethod]
+      : METHODS;
 
   return (
     <div className="fixed inset-0 z-[80] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -169,7 +191,7 @@ export function MarkPaidModal({
                 autoFocus
               />
               <span className="block mt-1 text-[11px] text-slate-500">
-                {t('paymentMethod.amountHint')}
+                {amountHint || t('paymentMethod.amountHint')}
               </span>
               {amountNote && (
                 <span className="block mt-1 text-[11px] text-amber-800">{amountNote}</span>
@@ -182,7 +204,7 @@ export function MarkPaidModal({
               {t('paymentMethod.howPaid')}
             </p>
             <div className="grid grid-cols-2 gap-1.5">
-              {METHODS.map((m) => (
+              {methods.map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -256,7 +278,7 @@ export function MarkPaidModal({
             disabled={busy}
             className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white disabled:opacity-50"
           >
-            {busy ? t('common.pleaseWait') : t('paymentMethod.confirmPaid')}
+            {busy ? t('common.pleaseWait') : confirmLabel || t('paymentMethod.confirmPaid')}
           </button>
         </div>
       </form>

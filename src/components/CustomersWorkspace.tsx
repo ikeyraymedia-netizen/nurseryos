@@ -30,6 +30,8 @@ import {
     invoiceAmountPaid,
     invoiceBalanceDue,
     markCustomerInvoicePaid,
+    correctCustomerInvoicePayment,
+    paidDateKey,
     subscribeToCustomerDocuments,
     subscribeToDocuments,
     updateCustomerDocument,
@@ -166,6 +168,7 @@ export function CustomersWorkspace({
   const [allDocuments, setAllDocuments] = useState<CustomerDocument[]>([]);
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
   const [markingPaidInvoices, setMarkingPaidInvoices] = useState<CustomerDocument[] | null>(null);
+  const [editingPaidInvoice, setEditingPaidInvoice] = useState<CustomerDocument | null>(null);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -1644,6 +1647,16 @@ export function CustomersWorkspace({
                             {t('customers.editDoc', { type: docTypeLabel(doc.type) })}
                           </button>
                         )}
+                        {doc.type === 'invoice' && invoiceAmountPaid(doc) > 0.009 && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setEditingPaidInvoice(doc)}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800 hover:text-emerald-950 disabled:opacity-50"
+                          >
+                            {t('invoice.editPayment')}
+                          </button>
+                        )}
                         {doc.type === 'invoice' &&
                           doc.paymentStatus === 'paid' &&
                           !doc.qboPaymentId &&
@@ -2010,16 +2023,28 @@ export function CustomersWorkspace({
                               {formatPaymentRecord(t, doc.paymentMethod, doc.paymentReference)}
                             </p>
                           )}
+                        <div className="mt-2 flex flex-wrap gap-2">
                         {onOpenDocument && (
                           <button
                             type="button"
                             onClick={() => onOpenDocument(doc.orderId || null, doc.type, doc)}
-                            className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-ink-700 hover:text-ink-800"
+                            className="inline-flex items-center gap-1 text-xs font-bold text-ink-700 hover:text-ink-800"
                           >
                             <DollarSign className="h-3.5 w-3.5" />
                             {t('customers.editInvoice')}
                           </button>
                         )}
+                        {invoiceAmountPaid(doc) > 0.009 && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setEditingPaidInvoice(doc)}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800 hover:text-emerald-950 disabled:opacity-50"
+                          >
+                            {t('invoice.editPayment')}
+                          </button>
+                        )}
+                        </div>
                         {doc.paymentStatus === 'paid' &&
                           !doc.qboPaymentId &&
                           permissions.canUseQuickbooks &&
@@ -2365,6 +2390,89 @@ export function CustomersWorkspace({
               );
             } catch (err: unknown) {
               setMessage(err instanceof Error ? err.message : t('invoice.markPaidFailed'));
+            } finally {
+              setBusy(false);
+              setQboSaving(false);
+            }
+          }}
+        />
+      )}
+      {editingPaidInvoice && (
+        <MarkPaidModal
+          title={t('invoice.editPayment')}
+          subtitle={`${editingPaidInvoice.documentNumber} · ${editingPaidInvoice.customerName}`}
+          amountLabel={t('paymentMethod.invoiceTotal', {
+            amount: formatMoney(editingPaidInvoice.grandTotal || 0)
+          })}
+          defaultAmount={invoiceAmountPaid(editingPaidInvoice)}
+          compareAmount={editingPaidInvoice.grandTotal || 0}
+          initialMethod={editingPaidInvoice.paymentMethod || 'check'}
+          initialReference={editingPaidInvoice.paymentReference || ''}
+          initialPaidDate={paidDateKey(editingPaidInvoice.paidAt)}
+          allowZero
+          amountHint={t('paymentMethod.correctAmountHint')}
+          confirmLabel={t('invoice.savePayment')}
+          busy={busy}
+          onCancel={() => setEditingPaidInvoice(null)}
+          onConfirm={async (payment) => {
+            const doc = editingPaidInvoice;
+            const previous = invoiceAmountPaid(doc);
+            setBusy(true);
+            if (tenantId && permissions.canUseQuickbooks && (payment.amount ?? 0) > previous + 0.009) {
+              setQboSaving(true);
+            }
+            try {
+              const applied = await correctCustomerInvoicePayment(doc, {
+                method: payment.method || 'check',
+                reference: payment.reference,
+                paidDate: payment.paidDate,
+                amount: payment.amount ?? 0
+              });
+              let qboNote = '';
+              if (
+                tenantId &&
+                permissions.canUseQuickbooks &&
+                applied.amountReceived > previous + 0.009
+              ) {
+                try {
+                  const synced = await pushPaymentToQuickbooks({
+                    tenantId,
+                    documentIds: [doc.id]
+                  });
+                  if (synced.qboPaymentId && !synced.skipped) {
+                    qboNote = t('invoice.qbPaymentSynced');
+                  } else if (
+                    synced.reason === 'already_paid_in_qbo' ||
+                    synced.reason === 'already_synced'
+                  ) {
+                    qboNote = t('invoice.qbPaymentAlreadySynced');
+                  } else if (!synced.synced || synced.skipped) {
+                    qboNote = t('invoice.qbPaymentSyncFailed');
+                  }
+                } catch (err: unknown) {
+                  qboNote = err instanceof Error ? err.message : t('invoice.qbPaymentSyncFailed');
+                }
+              }
+              await logAuditEvent({
+                action: 'invoice.payment_corrected',
+                summary: `Corrected payment on ${doc.documentNumber} to $${applied.amountReceived.toFixed(2)} via ${payment.method}${
+                  payment.reference ? ` (${payment.reference})` : ''
+                }`,
+                meta: {
+                  documentId: doc.id,
+                  method: payment.method,
+                  reference: payment.reference || null,
+                  amount: applied.amountReceived
+                }
+              });
+              setEditingPaidInvoice(null);
+              const done = t('invoice.paymentCorrected', {
+                number: doc.documentNumber,
+                amount: applied.amountReceived.toFixed(2)
+              });
+              setMessage(qboNote ? `${done} ${qboNote}` : done);
+            } catch (err: unknown) {
+              setMessage(err instanceof Error ? err.message : t('invoice.editPaymentFailed'));
             } finally {
               setBusy(false);
               setQboSaving(false);

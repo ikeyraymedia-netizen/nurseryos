@@ -19,7 +19,7 @@ import {
 import { deleteLinkedQuickbooksDocument, fetchHighestQuickbooksDocNumber } from './quickbooks';
 import { notifyPushEvent } from './pushNotifications';
 import { cardFeePilotTenant } from './cardFee';
-import { applyManualInvoicePayment } from './manualPayment';
+import { applyManualInvoicePayment, setRecordedInvoicePayment } from './manualPayment';
 
 let activeTenantId: string | null = null;
 
@@ -290,6 +290,17 @@ export function paymentFieldsAfterInvoiceTotal(
   };
 }
 
+/** Calendar day shown for a stored paidAt, in the viewer's local timezone. */
+export function paidDateKey(paidAt?: string | null): string {
+  const raw = String(paidAt || '');
+  if (/^\d{4}-\d{2}-\d{2}T12:00:00/.test(raw)) return raw.slice(0, 10);
+  const parsed = raw ? new Date(raw) : new Date();
+  if (Number.isNaN(parsed.getTime())) return localTodayKey();
+  const month = String(parsed.getMonth() + 1).padStart(2, '0');
+  const day = String(parsed.getDate()).padStart(2, '0');
+  return `${parsed.getFullYear()}-${month}-${day}`;
+}
+
 export function paidAtFromDateKey(dateKey?: string | null): string {
   const key = String(dateKey || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || key === localTodayKey()) {
@@ -347,6 +358,49 @@ export async function markCustomerInvoicePaid(
     body: `${document.billToName || document.customerName || 'Customer'} · $${applied.amountReceived.toFixed(2)}`,
     url: '/?tab=customers'
   });
+  return { ...applied, paidAt };
+}
+
+/**
+ * Replace the payment already recorded on an invoice.
+ * Use this when a paid invoice needs a later correction. A new payment still
+ * goes through markCustomerInvoicePaid, which adds to the amount on file.
+ */
+export async function correctCustomerInvoicePayment(
+  document: CustomerDocument,
+  payment: {
+    method: NonNullable<CustomerDocument['paymentMethod']>;
+    reference?: string;
+    paidDate?: string;
+    /** Dollars now on file. Zero clears the payment. */
+    amount: number;
+  }
+): Promise<{
+  paymentStatus: 'paid' | 'unpaid';
+  stripePaidAmountCents: number;
+  overpaidAmount: number;
+  paidAt: string | null;
+  amountReceived: number;
+}> {
+  if (document.type !== 'invoice') {
+    throw new Error('Only invoices can be marked paid.');
+  }
+  const amount = Number.isFinite(payment.amount) ? payment.amount : 0;
+  if (amount < 0) {
+    throw new Error('Enter the amount that was paid.');
+  }
+  const applied = setRecordedInvoicePayment(document.grandTotal || 0, amount);
+  const cleared = applied.stripePaidAmountCents <= 0;
+  const paidAt = cleared ? null : paidAtFromDateKey(payment.paidDate);
+  await updateCustomerDocument({
+    ...document,
+    paymentStatus: applied.paymentStatus,
+    paidAt,
+    paymentMethod: cleared ? null : payment.method,
+    paymentReference: cleared ? null : payment.reference?.trim() || null,
+    stripePaidAmountCents: applied.stripePaidAmountCents,
+    overpaidAmount: applied.overpaidAmount
+  } as CustomerDocument);
   return { ...applied, paidAt };
 }
 

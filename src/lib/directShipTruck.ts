@@ -112,6 +112,32 @@ export function planTruckOrderAssignment(input: {
   return { trucks, emptiedDirectShipTruckIds, orderPatches };
 }
 
+/** Fields written onto the order when a truck is saved.
+ * A normal order only gets truckId. Clearing direct ship is written only when the order is actually marked direct ship,
+ * so a supervisor's truck save is not rejected for changing a flag that was never on. */
+export function truckAssignmentOrderFields(
+  patch: OrderTruckPatch,
+  currentDirectShip: boolean | null | undefined
+): {
+  truckId: string | null;
+  directShip?: boolean | null;
+  directShipDate?: string | null;
+} {
+  const fields: {
+    truckId: string | null;
+    directShip?: boolean | null;
+    directShipDate?: string | null;
+  } = { truckId: patch.truckId };
+  if (patch.directShip === true) {
+    fields.directShip = true;
+    fields.directShipDate = patch.directShipDate || '';
+  } else if (patch.directShip === null && currentDirectShip === true) {
+    fields.directShip = null;
+    fields.directShipDate = null;
+  }
+  return fields;
+}
+
 export function applyOrderTruckPatches(
   orders: CustomerOrder[],
   patches: OrderTruckPatch[]

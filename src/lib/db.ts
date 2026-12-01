@@ -25,7 +25,8 @@ import { orderRefLabel } from './orderLabels';
 import {
   applyOrderTruckPatches,
   directShipTruckOrderIds,
-  planTruckOrderAssignment
+  planTruckOrderAssignment,
+  truckAssignmentOrderFields
 } from './directShipTruck';
 
 let activeTenantId: string | null = null;
@@ -1381,19 +1382,11 @@ function writeTruckOrderPlan(
 ) {
   for (const patch of plan.orderPatches) {
     if (!activeOrderIds.has(patch.id)) continue;
-    const fields: {
-      truckId: string | null;
-      directShip?: boolean | null;
-      directShipDate?: string | null;
-    } = { truckId: patch.truckId };
-    if (patch.directShip === true) {
-      fields.directShip = true;
-      fields.directShipDate = patch.directShipDate || '';
-    } else if (patch.directShip === null) {
-      fields.directShip = null;
-      fields.directShipDate = null;
-    }
-    batch.update(orderDoc(tenantId, patch.id), fields);
+    const current = getLocalOrders().find((order) => order.id === patch.id);
+    batch.update(
+      orderDoc(tenantId, patch.id),
+      truckAssignmentOrderFields(patch, current?.directShip)
+    );
   }
   for (const other of plan.trucks) {
     if (other.id === truckId) continue;

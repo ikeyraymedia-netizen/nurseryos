@@ -5,7 +5,8 @@ import {
   applyOrderTruckPatches,
   directShipTruckOrderIds,
   ordersSelectableForTruck,
-  planTruckOrderAssignment
+  planTruckOrderAssignment,
+  truckAssignmentOrderFields
 } from './directShipTruck';
 
 function order(partial: Partial<CustomerOrder> & Pick<CustomerOrder, 'id'>): CustomerOrder {
@@ -119,4 +120,23 @@ test('taking an order off a direct ship returns it to the normal list', () => {
   assert.equal(next[1].directShip, undefined);
   assert.equal(next[1].truckId, null);
   assert.equal(next[1].directShipDate, undefined);
+});
+
+test('a normal truck assignment does not rewrite the direct ship flag', () => {
+  const patch = { id: 'a', truckId: 'yard', directShip: null, directShipDate: null };
+  assert.deepEqual(truckAssignmentOrderFields(patch, undefined), { truckId: 'yard' });
+  assert.deepEqual(truckAssignmentOrderFields(patch, null), { truckId: 'yard' });
+  assert.deepEqual(truckAssignmentOrderFields(patch, false), { truckId: 'yard' });
+  assert.deepEqual(truckAssignmentOrderFields(patch, true), {
+    truckId: 'yard',
+    directShip: null,
+    directShipDate: null
+  });
+  assert.deepEqual(
+    truckAssignmentOrderFields(
+      { id: 'b', truckId: 'ds', directShip: true, directShipDate: '2026-11-20' },
+      undefined
+    ),
+    { truckId: 'ds', directShip: true, directShipDate: '2026-11-20' }
+  );
 });

@@ -116,6 +116,14 @@ service cloud.firestore {
       return request.resource.data.get('directShip', false) == resource.data.get('directShip', false);
     }
 
+    // Supervisors can assign a normal order to a truck. They cannot turn direct ship on,
+    // and they cannot change an order that is already direct ship.
+    // A missing flag and an explicit null/false are the same: not direct ship.
+    function directShipStaysOff() {
+      return request.resource.data.get('directShip', false) != true
+        && resource.data.get('directShip', false) != true;
+    }
+
     function isPlatformAdmin() {
       return signedIn()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
@@ -232,7 +240,7 @@ service cloud.firestore {
           && (isAdminOrOwner(tenantId) || request.resource.data.get('directShip', false) != true);
         allow delete: if canWriteOps(tenantId);
         allow update: if (canWriteOps(tenantId) || canEditOrderLines(tenantId))
-          && (isAdminOrOwner(tenantId) || directShipUnchanged());
+          && (isAdminOrOwner(tenantId) || directShipUnchanged() || directShipStaysOff());
       }
 
       match /trucks/{docId} {

@@ -38,6 +38,12 @@ import {
     deleteCustomerDocument
 } from '../lib/documents';
 import { addCustomerOrder } from '../lib/db';
+import {
+  invoiceLifecycle,
+  invoiceLifecycleClass,
+  invoiceLifecycleLabelKey,
+  invoiceOpenedMark
+} from '../lib/invoiceStatus';
 import { notesWithoutUnconvertedEstimate } from '../lib/invoicing';
 import { notifyPushEvent } from '../lib/pushNotifications';
 import { logAuditEvent } from '../lib/audit';
@@ -1593,14 +1599,12 @@ export function CustomersWorkspace({
                           >
                             {docTypeLabel(doc.type)}
                           </span>
-                          {doc.type === 'invoice' && doc.paymentStatus === 'paid' && (
+                          {doc.type === 'invoice' && invoiceLifecycle(doc) === 'paid' && (
                             <span className="text-[10px] font-bold px-2 py-1 rounded-full uppercase bg-emerald-700 text-white">
                               {t('customers.paid')}
                             </span>
                           )}
-                          {doc.type === 'invoice' &&
-                            invoiceAmountPaid(doc) > 0.009 &&
-                            invoiceBalanceDue(doc) > 0.009 && (
+                          {doc.type === 'invoice' && invoiceLifecycle(doc) === 'partial' && (
                             <span className="text-[10px] font-bold px-2 py-1 rounded-full uppercase bg-amber-500 text-white">
                               {t('invoice.notFullyPaidShort')}
                             </span>
@@ -1622,9 +1626,23 @@ export function CustomersWorkspace({
                               {t('customers.estimateAwaitingAccept')}
                             </span>
                           )}
-                          {doc.type === 'invoice' && doc.paymentStatus === 'pending' && (
-                            <span className="text-[10px] font-bold px-2 py-1 rounded-full uppercase bg-amber-100 text-amber-800">
-                              {t('customers.pending')}
+                          {doc.type === 'invoice' &&
+                            (invoiceLifecycle(doc) === 'processing' ||
+                              invoiceLifecycle(doc) === 'viewed' ||
+                              invoiceLifecycle(doc) === 'sent' ||
+                              invoiceLifecycle(doc) === 'failed' ||
+                              invoiceLifecycle(doc) === 'unpaid' ||
+                              invoiceOpenedMark(doc)) && (
+                            <span
+                              className={`text-[10px] font-bold px-2 py-1 rounded-full uppercase ${invoiceLifecycleClass(
+                                invoiceOpenedMark(doc) || invoiceLifecycle(doc) || 'unpaid'
+                              )}`}
+                            >
+                              {t(
+                                invoiceLifecycleLabelKey(
+                                  invoiceOpenedMark(doc) || invoiceLifecycle(doc) || 'unpaid'
+                                )
+                              )}
                             </span>
                           )}
                         </div>
@@ -1993,23 +2011,26 @@ export function CustomersWorkspace({
                             </div>
                           </div>
                           <div className="flex flex-col items-end gap-1 shrink-0">
-                            {doc.paymentStatus === 'paid' ? (
-                              <span className="text-[10px] font-bold px-2 py-1 rounded-full uppercase bg-emerald-700 text-white">
-                                {t('customers.paid')}
-                              </span>
-                            ) : doc.paymentStatus === 'pending' ? (
-                              <span className="text-[10px] font-bold px-2 py-1 rounded-full uppercase bg-amber-100 text-amber-800">
-                                {t('customers.pending')}
-                              </span>
-                            ) : invoiceAmountPaid(doc) > 0.009 && invoiceBalanceDue(doc) > 0.009 ? (
-                              <span className="text-[10px] font-bold px-2 py-1 rounded-full uppercase bg-amber-500 text-white">
-                                {t('invoice.notFullyPaidShort')}
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-bold px-2 py-1 rounded-full uppercase bg-slate-100 text-slate-700">
-                                {t('customers.unpaid')}
-                              </span>
-                            )}
+                            {(() => {
+                              const life = invoiceLifecycle(doc) || 'unpaid';
+                              const opened = invoiceOpenedMark(doc);
+                              return (
+                                <>
+                                  <span
+                                    className={`text-[10px] font-bold px-2 py-1 rounded-full uppercase ${invoiceLifecycleClass(life)}`}
+                                  >
+                                    {t(invoiceLifecycleLabelKey(life))}
+                                  </span>
+                                  {opened && (
+                                    <span
+                                      className={`text-[10px] font-bold px-2 py-1 rounded-full uppercase ${invoiceLifecycleClass(opened)}`}
+                                    >
+                                      {t(invoiceLifecycleLabelKey(opened))}
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()}
                             {(doc.overpaidAmount || 0) > 0 && (
                               <span className="text-[10px] font-bold px-2 py-1 rounded-full uppercase bg-violet-100 text-violet-800">
                                 {t('customers.overpaid', { amount: (doc.overpaidAmount || 0).toFixed(2) })}

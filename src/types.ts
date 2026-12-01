@@ -279,6 +279,10 @@ export interface CustomerDocument {
   salesTax: number;
   grandTotal: number;
   emailSentAt?: string;
+  /** First time a customer opened this invoice's pay link. */
+  viewedAt?: string;
+  /** Latest time a customer opened this invoice's pay link. */
+  lastViewedAt?: string;
   /** QuickBooks Online invoice/estimate id after sync. */
   qboInvoiceId?: string;
   qboDocType?: CustomerDocumentType;

@@ -103,6 +103,11 @@ import { prepareEstimateAcceptLink } from '../lib/estimateAccept';
 import { deliverPdfBlob } from '../lib/downloadPdf';
 import { PdfShareSheet } from './PdfShareSheet';
 import { formatPaymentRecord, MarkPaidModal } from './MarkPaidModal';
+import {
+  invoiceLifecycle,
+  invoiceLifecycleLabelKey,
+  invoiceOpenedMark
+} from '../lib/invoiceStatus';
 import jsPDF from 'jspdf';
 import { useT } from '../lib/i18n';
 import { dueDateFromPaymentTerms } from '../lib/dates';
@@ -1262,6 +1267,17 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     : 0;
   const cardPayTotal = Number((balanceDue + cardFeeAmount).toFixed(2));
   const isFullyPaid = documentType === 'invoice' && balanceDue < 0.009 && amountPaid > 0.009;
+  const statusDocument = paymentDocument
+    ? {
+        ...paymentDocument,
+        paymentStatus: (localMarkedPaid ? 'paid' : paymentDocument.paymentStatus) as
+          | CustomerDocument['paymentStatus']
+          | undefined,
+        grandTotal: paymentDocument.grandTotal ?? grandTotal
+      }
+    : null;
+  const lifecycle = statusDocument ? invoiceLifecycle(statusDocument) : null;
+  const openedMark = statusDocument ? invoiceOpenedMark(statusDocument) : null;
   /**
    * QuickBooks stays the pay link for every role that can use it.
    * The owner is the only role that can collect Stripe payments, so only the owner
@@ -3855,16 +3871,19 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
             </button>
           </div>
 
-          {documentType === 'invoice' &&
-            (isFullyPaid || paymentStatus === 'pending' || amountPaid > 0.009) && (
+          {documentType === 'invoice' && lifecycle && (
             <div
               className={`rounded-xl border px-3 py-2 text-[11px] font-bold ${
-                isFullyPaid
+                lifecycle === 'paid'
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                  : 'border-amber-200 bg-amber-50 text-amber-900'
+                  : lifecycle === 'viewed'
+                    ? 'border-sky-200 bg-sky-50 text-sky-950'
+                    : lifecycle === 'sent' || lifecycle === 'unpaid'
+                      ? 'border-slate-200 bg-white text-slate-800'
+                      : 'border-amber-200 bg-amber-50 text-amber-900'
               }`}
             >
-              {isFullyPaid ? (
+              {lifecycle === 'paid' ? (
                 <>
                   {t('invoice.paidBadge')}
                   {paymentDocument?.paidAt
@@ -3890,24 +3909,37 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                     {t('invoice.paidStillEditable')}
                   </span>
                 </>
-              ) : amountPaid > 0.009 && paymentStatus !== 'pending' ? (
+              ) : lifecycle === 'partial' ? (
                 <>
                   {t('invoice.notFullyPaid', { balance: balanceDue.toFixed(2) })}
                   <span className="block font-semibold mt-0.5">
                     {t('invoice.amountAlreadyPaid', { amount: amountPaid.toFixed(2) })}
                   </span>
-                  {(paymentDocument?.paymentMethod || paymentDocument?.paymentReference) && (
-                    <span className="block font-semibold mt-0.5">
-                      {formatPaymentRecord(
-                        t,
-                        paymentDocument.paymentMethod,
-                        paymentDocument.paymentReference
-                      )}
-                    </span>
+                  {openedMark && (
+                    <span className="block font-semibold mt-0.5">{t(invoiceLifecycleLabelKey(openedMark))}</span>
                   )}
                 </>
+              ) : lifecycle === 'processing' ? (
+                <>
+                  {t('invoice.statusProcessing')}
+                  <span className="block font-semibold mt-0.5">{t('invoice.paymentPending')}</span>
+                </>
+              ) : lifecycle === 'viewed' ? (
+                <>
+                  {t('invoice.statusViewed')}
+                  {paymentDocument?.viewedAt
+                    ? ` · ${new Date(paymentDocument.viewedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`
+                    : ''}
+                </>
+              ) : lifecycle === 'sent' ? (
+                <>
+                  {t('invoice.statusSent')}
+                  {paymentDocument?.emailSentAt
+                    ? ` · ${new Date(paymentDocument.emailSentAt.split(' (')[0]).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`
+                    : ''}
+                </>
               ) : (
-                t('invoice.paymentPending')
+                t(invoiceLifecycleLabelKey(lifecycle))
               )}
             </div>
           )}
@@ -4961,19 +4993,19 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                     <span className="text-xl font-mono font-black text-gray-950 block">
                       {invoiceNumber}
                     </span>
-                    {isFullyPaid && (
+                    {lifecycle === 'paid' && (
                       <span className="mt-2 inline-flex items-center rounded-full bg-emerald-700 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
-                        Paid
+                        {t('customers.paid')}
                       </span>
                     )}
-                    {!isFullyPaid && amountPaid > 0.009 && (
+                    {lifecycle === 'partial' && (
                       <span className="mt-2 inline-flex items-center rounded-full bg-amber-500 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
                         {t('invoice.notFullyPaidShort')}
                       </span>
                     )}
-                    {!isFullyPaid && !isEstimate && paymentStatus === 'pending' && (
-                      <span className="mt-2 inline-flex items-center rounded-full bg-amber-500 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
-                        Payment pending
+                    {lifecycle === 'processing' && (
+                      <span className="mt-2 inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-800">
+                        {t('invoice.statusProcessing')}
                       </span>
                     )}
                   </div>

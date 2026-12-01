@@ -969,11 +969,103 @@ export function registerStripeWebhookRoute(app: Express) {
   );
 }
 
-function payLinkPage(res: Response, status: number, message: string): void {
-  const safe = String(message || 'This pay link could not be opened.')
+function escapeHtml(value: string): string {
+  return String(value || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function locatePayToken(rawToken: string): Promise<{
+  tenantId: string;
+  documentId: string;
+  method: 'ach' | 'card' | 'both';
+} | null> {
+  const token = String(rawToken || '').trim();
+  if (!/^[a-f0-9]{32,}$/i.test(token)) return null;
+  if (!isFirebaseAdminConfigured()) return null;
+  const tokenSnap = await getAdminDb().doc(`invoicePayTokens/${token}`).get();
+  if (!tokenSnap.exists) return null;
+  const record = tokenSnap.data() || {};
+  const tenantId = String(record.tenantId || '').trim();
+  const documentId = String(record.documentId || '').trim();
+  if (!tenantId || !documentId) return null;
+  const method = record.method === 'card' ? 'card' : record.method === 'both' ? 'both' : 'ach';
+  return { tenantId, documentId, method };
+}
+
+function payLinkLanding(
+  res: Response,
+  input: {
+    token: string;
+    nursery: string;
+    number: string;
+    balance: number | null;
+    alreadyPaid: boolean;
+  }
+): void {
+  const token = escapeHtml(input.token);
+  const nursery = escapeHtml(input.nursery);
+  const number = input.number ? escapeHtml(input.number) : '';
+  const amount =
+    input.balance == null
+      ? ''
+      : escapeHtml(
+          input.balance.toLocaleString('en-US', { style: 'currency', currency: 'USD' })
+        );
+  const heading = input.alreadyPaid ? 'This invoice is already paid.' : 'Opening your invoice…';
+  const detail = input.alreadyPaid
+    ? 'Nothing is due on this invoice.'
+    : 'Taking you to the secure payment page.';
+  const button = input.alreadyPaid
+    ? ''
+    : `<form method="post" action="/pay/${token}/checkout" style="margin-top:1.25rem;">
+        <button type="submit" style="background:#0e7490;color:#fff;border:0;border-radius:12px;padding:0.75rem 1rem;font-weight:700;cursor:pointer;">Pay invoice</button>
+      </form>`;
+  const script = `<script>
+    fetch('/pay/${token}/view', { method: 'POST', keepalive: true }).catch(function () {});
+    ${input.alreadyPaid ? '' : `window.setTimeout(function () { window.location.replace('/pay/${token}/checkout'); }, 400);`}
+  </script>`;
+  res
+    .status(200)
+    .set('Cache-Control', 'no-store')
+    .type('html')
+    .send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${number ? `Invoice ${number}` : 'Invoice'}</title>
+</head>
+<body style="margin:0;background:#f8fafc;color:#0f172a;font-family:Arial,sans-serif;">
+  <main style="max-width:28rem;margin:4rem auto;padding:1.5rem;background:#fff;border:1px solid #e2e8f0;border-radius:16px;">
+    <p style="margin:0;font-size:0.75rem;letter-spacing:0.08em;text-transform:uppercase;color:#64748b;">${nursery}</p>
+    <h1 style="margin:0.5rem 0 0;font-size:1.25rem;">${escapeHtml(heading)}</h1>
+    ${number ? `<p style="margin:0.75rem 0 0;font-size:1rem;">Invoice ${number}${amount ? ` · ${amount}` : ''}</p>` : ''}
+    <p style="margin:0.75rem 0 0;font-size:0.95rem;line-height:1.5;color:#334155;">${escapeHtml(detail)}</p>
+    ${button}
+  </main>
+  ${script}
+</body>
+</html>`);
+}
+
+/** A customer opened the pay link. Sending the invoice does not count. */
+async function markInvoiceViewed(tenantId: string, documentId: string) {
+  const ref = getAdminDb().doc(`tenants/${tenantId}/documents/${documentId}`);
+  const snap = await ref.get();
+  if (!snap.exists) return;
+  const data = snap.data() || {};
+  if (data.type && data.type !== 'invoice') return;
+  const now = new Date().toISOString();
+  const patch: { viewedAt?: string; lastViewedAt: string } = { lastViewedAt: now };
+  if (!String(data.viewedAt || '').trim()) patch.viewedAt = now;
+  await ref.set(patch, { merge: true });
+}
+
+function payLinkPage(res: Response, status: number, message: string): void {
+  const safe = escapeHtml(message || 'This pay link could not be opened.');
   res
     .status(status)
     .type('html')
@@ -1709,6 +1801,61 @@ export function registerStripeRoutes(app: Express) {
     })
   );
 
+  app.post('/pay/:token/view', (req, res) => {
+    void (async () => {
+      try {
+        const located = await locatePayToken(String(req.params.token || ''));
+        if (!located) {
+          res.status(404).end();
+          return;
+        }
+        await markInvoiceViewed(located.tenantId, located.documentId);
+        res.status(204).end();
+      } catch {
+        if (!res.headersSent) res.status(204).end();
+      }
+    })();
+  });
+
+  const openPayCheckout = (req: Request, res: Response) => {
+    void (async () => {
+      try {
+        if (!isFirebaseAdminConfigured()) {
+          payLinkPage(res, 503, 'Pay links are unavailable right now.');
+          return;
+        }
+        const located = await locatePayToken(String(req.params.token || ''));
+        if (!located) {
+          payLinkPage(res, 404, 'This pay link was not found.');
+          return;
+        }
+        try {
+          await markInvoiceViewed(located.tenantId, located.documentId);
+        } catch (err) {
+          console.error('[stripe] invoice view stamp failed', err);
+        }
+        const opened = await openInvoiceCheckout({
+          tenantId: located.tenantId,
+          documentId: located.documentId,
+          method: located.method,
+          reuseOpen: true
+        });
+        res.redirect(302, opened.url);
+      } catch (err: any) {
+        const status = Number(err?.status) || 500;
+        const raw = String(err?.message || '');
+        const message =
+          status < 500 && raw
+            ? raw
+            : 'This pay link could not be opened. Ask the nursery to send the invoice again.';
+        if (!res.headersSent) payLinkPage(res, status === 400 ? 400 : status === 404 ? 404 : 500, message);
+      }
+    })();
+  };
+
+  app.get('/pay/:token/checkout', openPayCheckout);
+  app.post('/pay/:token/checkout', openPayCheckout);
+
   app.get('/pay/:token', (req, res) => {
     void (async () => {
       try {
@@ -1717,30 +1864,35 @@ export function registerStripeRoutes(app: Express) {
           return;
         }
         const token = String(req.params.token || '').trim();
-        if (!/^[a-f0-9]{32,}$/i.test(token)) {
+        const located = await locatePayToken(token);
+        if (!located) {
           payLinkPage(res, 404, 'This pay link was not found.');
           return;
         }
-        const tokenSnap = await getAdminDb().doc(`invoicePayTokens/${token}`).get();
-        if (!tokenSnap.exists) {
-          payLinkPage(res, 404, 'This pay link was not found.');
-          return;
-        }
-        const record = tokenSnap.data() || {};
-        const tenantId = String(record.tenantId || '').trim();
-        const documentId = String(record.documentId || '').trim();
-        const method = record.method === 'card' ? 'card' : record.method === 'both' ? 'both' : 'ach';
-        if (!tenantId || !documentId) {
-          payLinkPage(res, 404, 'This pay link was not found.');
-          return;
-        }
-        const opened = await openInvoiceCheckout({
-          tenantId,
-          documentId,
-          method,
-          reuseOpen: true
+        const docSnap = await getAdminDb()
+          .doc(`tenants/${located.tenantId}/documents/${located.documentId}`)
+          .get();
+        const tenantSnap = await getAdminDb().doc(`tenants/${located.tenantId}`).get();
+        const doc = docSnap.data() || {};
+        const nursery = String(tenantSnap.data()?.name || 'Nursery').trim() || 'Nursery';
+        const number = String(doc.documentNumber || '').trim();
+        const grand = Number(doc.grandTotal);
+        const paidCents =
+          typeof doc.stripePaidAmountCents === 'number' && Number.isFinite(doc.stripePaidAmountCents)
+            ? Math.max(0, doc.stripePaidAmountCents)
+            : doc.paymentStatus === 'paid' && Number.isFinite(grand)
+              ? Math.round(grand * 100)
+              : 0;
+        const balance =
+          Number.isFinite(grand) ? Math.max(0, grand - paidCents / 100) : null;
+        const alreadyPaid = doc.paymentStatus === 'paid' || (balance != null && balance < 0.5);
+        payLinkLanding(res, {
+          token,
+          nursery,
+          number,
+          balance,
+          alreadyPaid
         });
-        res.redirect(302, opened.url);
       } catch (err: any) {
         const status = Number(err?.status) || 500;
         const raw = String(err?.message || '');

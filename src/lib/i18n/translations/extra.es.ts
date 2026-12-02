@@ -404,6 +404,7 @@ const extra = {
       'Este servidor aún no puede enviar correo (Firebase Admin no configurado). Use Abrir app de correo, o configure FIREBASE_SERVICE_ACCOUNT_BASE64 en Railway / en su .env local.',
     statementNurseryMissing: 'Falta el contexto del vivero. Actualice e intente de nuevo.',
     statementSendFailed: 'No se pudo enviar el estado de cuenta.',
+    statementPay: 'Pagar',
     filterAll: 'Todos',
     filterInvoices: 'Facturas',
     filterEstimates: 'Presupuestos',

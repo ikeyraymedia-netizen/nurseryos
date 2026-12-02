@@ -13,6 +13,8 @@ export interface StatementLine {
   referencedInvoiceNumber?: string;
   amount: number;
   pastDue: boolean;
+  /** Lasting bank pay link for this open invoice. */
+  payUrl?: string;
 }
 
 export interface CustomerStatementModel {
@@ -137,6 +139,26 @@ export function buildCustomerStatementModel(params: {
   };
 }
 
+export function safeStatementPayUrl(url?: string): string {
+  const trimmed = String(url || '').trim();
+  return /^https:\/\/[^\s<>"]+$/i.test(trimmed) ? trimmed : '';
+}
+
+/** Attach a pay link to each open invoice. Credits stay without one. */
+export function withStatementPayUrls(
+  statement: CustomerStatementModel,
+  payUrls: Record<string, string>
+): CustomerStatementModel {
+  return {
+    ...statement,
+    lines: statement.lines.map((line) => {
+      if (line.kind !== 'invoice') return { ...line, payUrl: undefined };
+      const payUrl = safeStatementPayUrl(payUrls[line.id]);
+      return payUrl ? { ...line, payUrl } : { ...line, payUrl: undefined };
+    })
+  };
+}
+
 export function defaultCustomerStatementSubject(
   nurseryName: string,
   customerName: string,
@@ -160,7 +182,10 @@ export function buildCustomerStatementEmailText(params: {
       line.kind === 'credit_memo' ? 'Credit' : line.pastDue ? 'Past due' : 'Open';
     const signed =
       line.kind === 'credit_memo' ? `-${money(line.amount)}` : money(line.amount);
-    return `${formatShortDate(line.documentDate)}  ${line.documentNumber}  ${kind}${po}${ref}${due}  ${signed}  (${status})`;
+    const pay = safeStatementPayUrl(line.payUrl);
+    return `${formatShortDate(line.documentDate)}  ${line.documentNumber}  ${kind}${po}${ref}${due}  ${signed}  (${status})${
+      pay ? `  Pay: ${pay}` : ''
+    }`;
   });
 
   return [
@@ -182,6 +207,9 @@ export function buildCustomerStatementEmailText(params: {
     `Amount due: ${money(statement.totalDue)}`,
     `Past due: ${money(statement.totalPastDue)}`,
     '',
+    statement.lines.some((line) => safeStatementPayUrl(line.payUrl))
+      ? 'Each invoice has its own pay link. Opening a link pays that invoice only.'
+      : '',
     'Please remit payment for any past-due balance. Thank you for your business.',
     nurseryName || 'Nursery'
   ]
@@ -225,6 +253,7 @@ export function buildCustomerStatementEmailHtml(params: {
             ]
               .filter(Boolean)
               .join(' · ');
+            const pay = safeStatementPayUrl(line.payUrl);
             return `
       <tr>
         <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;">${escapeHtml(
@@ -235,6 +264,11 @@ export function buildCustomerStatementEmailHtml(params: {
           ${
             detail
               ? `<div style="color:#64748b;font-size:12px;margin-top:2px;">${detail}</div>`
+              : ''
+          }
+          ${
+            pay
+              ? `<a href="${escapeHtml(pay)}" style="display:inline-block;margin-top:6px;background:#0e7490;color:#ffffff;text-decoration:none;font-size:12px;font-weight:700;padding:4px 10px;border-radius:8px;">Pay</a>`
               : ''
           }
         </td>
@@ -319,7 +353,11 @@ export function buildCustomerStatementEmailHtml(params: {
         </div>
       </div>
       <p style="margin:24px 0 0;font-size:12px;color:#64748b;line-height:1.5;">
-        Please remit payment for any past-due balance. Reply to this email with questions. Thank you for your business.
+        ${
+          statement.lines.some((line) => safeStatementPayUrl(line.payUrl))
+            ? 'Each invoice has its own pay link. Opening a link pays that invoice only. '
+            : ''
+        }Please remit payment for any past-due balance. Reply to this email with questions. Thank you for your business.
       </p>
     </div>
   </div>

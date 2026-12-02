@@ -157,6 +157,27 @@ export function invoicePayPageUrl(token: string | null | undefined): string | nu
   return `${window.location.origin.replace(/\/$/, '')}/pay/${encodeURIComponent(trimmed)}`;
 }
 
+/** Lasting pay link for each open invoice on a statement. Does not charge the customer. */
+export async function fetchStatementPayLinks(
+  tenantId: string,
+  documentIds: string[]
+): Promise<Record<string, string>> {
+  const ids = [...new Set(documentIds.map((id) => String(id || '').trim()).filter(Boolean))];
+  if (!ids.length) return {};
+  const res = await fetch('/api/stripe/statement-pay-links', {
+    method: 'POST',
+    headers: await authHeaders(),
+    body: JSON.stringify({ tenantId, documentIds: ids })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.links || typeof data.links !== 'object') return {};
+  const links: Record<string, string> = {};
+  for (const [id, url] of Object.entries(data.links as Record<string, unknown>)) {
+    if (typeof url === 'string' && url.startsWith('https://')) links[id] = url;
+  }
+  return links;
+}
+
 export async function createInvoiceCheckout(params: {
   tenantId: string;
   documentId: string;

@@ -400,6 +400,7 @@ const extra = {
       'This server cannot send email yet (Firebase Admin not configured). Use Open mail app, or set FIREBASE_SERVICE_ACCOUNT_BASE64 on Railway / in your local .env.',
     statementNurseryMissing: 'Nursery context missing. Refresh and try again.',
     statementSendFailed: 'Could not send the statement email.',
+    statementPay: 'Pay',
     filterAll: 'All',
     filterInvoices: 'Invoices',
     filterEstimates: 'Estimates',

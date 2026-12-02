@@ -371,6 +371,15 @@ async function assertStripeOwner(tenantId: string, uid: string) {
   }
 }
 
+async function assertCanEmailInvoices(tenantId: string, uid: string) {
+  const roles = await getMemberRoles(tenantId, uid);
+  if (!hasAnyRole(roles, ['owner', 'admin', 'office', 'sales'])) {
+    throw Object.assign(new Error('You do not have permission to email invoices.'), {
+      status: 403
+    });
+  }
+}
+
 function httpError(res: Response, err: any) {
   const status = typeof err?.status === 'number' ? err.status : 500;
   console.error('[stripe]', err);
@@ -1904,6 +1913,62 @@ export function registerStripeRoutes(app: Express) {
       }
     })();
   });
+
+  app.post('/api/stripe/statement-pay-links', (req, res) =>
+    withAuth(req, res, async (uid) => {
+      const tenantId = String(req.body?.tenantId || '').trim();
+      const documentIds = Array.isArray(req.body?.documentIds)
+        ? [
+            ...new Set(
+              req.body.documentIds
+                .map((id: unknown) => String(id || '').trim())
+                .filter((id: string) => id.length > 0 && id.length < 120)
+            )
+          ].slice(0, 80)
+        : [];
+      if (!tenantId) {
+        res.status(400).json({ error: 'tenantId is required.' });
+        return;
+      }
+      await assertCanEmailInvoices(tenantId, uid);
+      const links: Record<string, string> = {};
+      if (documentIds.length === 0) {
+        res.json({ links });
+        return;
+      }
+      const integration = await loadIntegration(tenantId);
+      if (!integration?.accountId || !integration.chargesEnabled) {
+        res.json({ links });
+        return;
+      }
+      const tenantSnap = await getAdminDb().doc(`tenants/${tenantId}`).get();
+      const tenantData = tenantSnap.data() || {};
+      const payMethod = cardFeePilotTenant({
+        id: tenantId,
+        name: tenantData.name,
+        publicAvailabilitySlug: tenantData.publicAvailabilitySlug
+      })
+        ? 'ach'
+        : 'both';
+      for (const documentId of documentIds) {
+        const snap = await getAdminDb().doc(`tenants/${tenantId}/documents/${documentId}`).get();
+        if (!snap.exists) continue;
+        const doc = snap.data() || {};
+        if (doc.type !== 'invoice' || doc.paymentStatus === 'paid' || doc.paymentStatus === 'pending') continue;
+        const grand = Number(doc.grandTotal);
+        if (!Number.isFinite(grand) || grand <= 0) continue;
+        const grandCents = Math.round(grand * 100);
+        const paidCents =
+          typeof doc.stripePaidAmountCents === 'number' && Number.isFinite(doc.stripePaidAmountCents)
+            ? Math.max(0, Math.round(doc.stripePaidAmountCents))
+            : 0;
+        if (grandCents - Math.min(paidCents, grandCents) < 50) continue;
+        const token = await ensureCustomerPayToken(tenantId, documentId, doc, payMethod);
+        links[documentId] = customerPayUrl(token);
+      }
+      res.json({ links });
+    })
+  );
 
   app.post('/api/stripe/create-checkout', (req, res) =>
     withAuth(req, res, async (uid) => {

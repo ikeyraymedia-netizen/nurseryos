@@ -59,8 +59,10 @@ import {
   buildCustomerStatementEmailText,
   buildCustomerStatementModel,
   defaultCustomerStatementSubject,
+  withStatementPayUrls,
   type CustomerStatementModel
 } from '../lib/customerStatementEmail';
+import { fetchStatementPayLinks } from '../lib/stripe';
 import { buildCustomerStatementPdf } from '../lib/customerStatementPdf';
 import { deliverPdfBlob } from '../lib/downloadPdf';
 import { formatPaymentRecord, MarkPaidModal } from './MarkPaidModal';
@@ -216,6 +218,7 @@ export function CustomersWorkspace({
     blob: Blob;
   } | null>(null);
   const [statementReplyTo, setStatementReplyTo] = useState('');
+  const [statementPayUrls, setStatementPayUrls] = useState<Record<string, string>>({});
 
   const invoicePeriodLabels = useMemo(
     (): Array<[InvoicePeriod, string]> => [
@@ -415,6 +418,37 @@ export function CustomersWorkspace({
     });
   }, [selectedCustomer, customerDocuments]);
 
+  const statementWithPayLinks = useMemo(() => {
+    if (!customerStatement) return null;
+    return withStatementPayUrls(customerStatement, statementPayUrls);
+  }, [customerStatement, statementPayUrls]);
+
+  const statementInvoiceKey = customerStatement
+    ? customerStatement.lines
+        .filter((line) => line.kind === 'invoice')
+        .map((line) => line.id)
+        .join('\n')
+    : '';
+
+  useEffect(() => {
+    if (!showStatementEmail || !tenantId || !statementInvoiceKey) {
+      setStatementPayUrls((prev) => (Object.keys(prev).length ? {} : prev));
+      return;
+    }
+    let cancelled = false;
+    const ids = statementInvoiceKey.split('\n');
+    void fetchStatementPayLinks(tenantId, ids)
+      .then((links) => {
+        if (!cancelled) setStatementPayUrls(links);
+      })
+      .catch(() => {
+        if (!cancelled) setStatementPayUrls({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showStatementEmail, tenantId, statementInvoiceKey]);
+
   const filteredCustomerDocuments = useMemo(() => {
     let docs =
       customerDocFilter === 'all'
@@ -437,6 +471,17 @@ export function CustomersWorkspace({
     // Only narrow the document list when the query matches a doc/order number.
     return numberHits.length > 0 ? numberHits : docs;
   }, [customerDocuments, customerDocFilter, search]);
+
+  async function statementReadyToSend(): Promise<CustomerStatementModel | null> {
+    if (!customerStatement) return null;
+    if (!tenantId) return customerStatement;
+    const ids = customerStatement.lines
+      .filter((line) => line.kind === 'invoice')
+      .map((line) => line.id);
+    const links = await fetchStatementPayLinks(tenantId, ids);
+    setStatementPayUrls(links);
+    return withStatementPayUrls(customerStatement, links);
+  }
 
   function openStatementEmailPanel() {
     if (!selectedCustomer || !customerStatement) return;
@@ -478,6 +523,7 @@ export function CustomersWorkspace({
     setStatementEmailSending(true);
     setStatementEmailStatus(null);
     try {
+      const statement = (await statementReadyToSend()) || customerStatement;
       const result = await sendTenantEmail({
         tenantId,
         to,
@@ -491,12 +537,12 @@ export function CustomersWorkspace({
           ),
         text: buildCustomerStatementEmailText({
           nurseryName,
-          statement: customerStatement,
+          statement,
           message: statementEmailMessage
         }),
         html: buildCustomerStatementEmailHtml({
           nurseryName,
-          statement: customerStatement,
+          statement,
           message: statementEmailMessage
         }),
         fromName: nurseryName,
@@ -571,20 +617,23 @@ export function CustomersWorkspace({
         selectedCustomer.name,
         customerStatement.asOf
       );
-    const body = buildCustomerStatementEmailText({
-      nurseryName,
-      statement: customerStatement,
-      message: statementEmailMessage
+    void statementReadyToSend().then((statement) => {
+      const body = buildCustomerStatementEmailText({
+        nurseryName,
+        statement: statement || customerStatement,
+        message: statementEmailMessage
+      });
+      window.location.href = mailtoUrl({ to, cc, subject, body });
     });
-    window.location.href = mailtoUrl({ to, cc, subject, body });
   }
 
   async function handleExportStatementPdf() {
     if (!customerStatement) return;
     try {
+      const statement = (await statementReadyToSend()) || customerStatement;
       const { blob, fileName } = await buildCustomerStatementPdf({
         nurseryName,
-        statement: customerStatement,
+        statement,
         message: statementEmailMessage
       });
       const result = await deliverPdfBlob(blob, fileName);
@@ -1225,7 +1274,7 @@ export function CustomersWorkspace({
                     </p>
                     <StatementPreview
                       nurseryName={nurseryName}
-                      statement={customerStatement}
+                      statement={statementWithPayLinks || customerStatement}
                       message={statementEmailMessage}
                     />
                     <input
@@ -2617,6 +2666,16 @@ function StatementPreview({
                     <td className="py-1.5 pr-2 whitespace-nowrap">{statementDate(line.documentDate)}</td>
                     <td className="py-1.5 pr-2">
                       <span className="font-bold text-slate-900">{line.documentNumber}</span>
+                      {line.payUrl ? (
+                        <a
+                          href={line.payUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mt-1 inline-flex rounded-md bg-ink-700 px-2 py-0.5 text-[10px] font-bold text-white"
+                        >
+                          {t('customers.statementPay')}
+                        </a>
+                      ) : null}
                       {line.poNumber || line.referencedInvoiceNumber ? (
                         <span className="block text-[10px] text-slate-500">
                           {[

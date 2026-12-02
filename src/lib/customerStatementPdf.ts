@@ -1,5 +1,5 @@
 import jsPDF from 'jspdf';
-import { CustomerStatementModel } from './customerStatementEmail';
+import { CustomerStatementModel, safeStatementPayUrl } from './customerStatementEmail';
 
 function money(n: number): string {
   return `$${(n || 0).toLocaleString(undefined, {
@@ -78,10 +78,16 @@ export async function buildCustomerStatementPdf(params: {
     y += note.length * 12 + 8;
   }
 
+  const payUrls =
+    statement.lines.length === 0
+      ? []
+      : statement.lines.map((line) =>
+          line.kind === 'invoice' ? safeStatementPayUrl(line.payUrl) : ''
+        );
   const body =
     statement.lines.length === 0
-      ? [['', 'No open invoices or credits', '', '', '', '']]
-      : statement.lines.map((line) => {
+      ? [['', 'No open invoices or credits', '', '', '', '', '']]
+      : statement.lines.map((line, index) => {
           const detail = [
             line.poNumber ? `PO ${line.poNumber}` : '',
             line.referencedInvoiceNumber ? `Ref ${line.referencedInvoiceNumber}` : ''
@@ -94,14 +100,15 @@ export async function buildCustomerStatementPdf(params: {
             line.kind === 'credit_memo' ? 'Credit memo' : 'Invoice',
             formatShortDate(line.dueDate),
             line.kind === 'credit_memo' ? `-${money(line.amount)}` : money(line.amount),
-            line.kind === 'credit_memo' ? 'Credit' : line.pastDue ? 'Past due' : 'Open'
+            line.kind === 'credit_memo' ? 'Credit' : line.pastDue ? 'Past due' : 'Open',
+            payUrls[index] ? 'Pay' : ''
           ];
         });
 
   autoTable(pdf, {
     startY: y + 6,
     margin: { left: margin, right: margin },
-    head: [['Date', 'Document', 'Type', 'Due', 'Amount', 'Status']],
+    head: [['Date', 'Document', 'Type', 'Due', 'Amount', 'Status', '']],
     body,
     styles: {
       fontSize: 8,
@@ -118,7 +125,14 @@ export async function buildCustomerStatementPdf(params: {
     },
     columnStyles: {
       4: { halign: 'right' },
-      5: { halign: 'right' }
+      5: { halign: 'right' },
+      6: { textColor: [14, 116, 144], fontStyle: 'bold' }
+    },
+    didDrawCell: (data) => {
+      if (data.section !== 'body' || data.column.index !== 6) return;
+      const url = payUrls[data.row.index];
+      if (!url) return;
+      pdf.link(data.cell.x, data.cell.y, data.cell.width, data.cell.height, { url });
     }
   });
 
@@ -166,7 +180,9 @@ export async function buildCustomerStatementPdf(params: {
   pdf.setFontSize(9);
   pdf.setTextColor(100, 116, 139);
   const footer = pdf.splitTextToSize(
-    'Please remit payment for any past-due balance. Thank you for your business.',
+    payUrls.some(Boolean)
+      ? 'Each invoice has its own pay link. Opening a link pays that invoice only. Please remit payment for any past-due balance. Thank you for your business.'
+      : 'Please remit payment for any past-due balance. Thank you for your business.',
     pageWidth - margin * 2
   );
   pdf.text(footer, margin, totalsY);

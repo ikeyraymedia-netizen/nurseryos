@@ -106,27 +106,32 @@ export async function buildCustomerStatementPdf(params: {
         });
 
   autoTable(pdf, {
-    startY: y + 6,
+    startY: y + 10,
     margin: { left: margin, right: margin },
     head: [['Date', 'Document', 'Type', 'Due', 'Amount', 'Status', '']],
     body,
     styles: {
       fontSize: 8,
-      cellPadding: 4,
+      cellPadding: { top: 8, right: 7, bottom: 8, left: 7 },
       textColor: [15, 23, 42],
       lineColor: [226, 232, 240],
       lineWidth: 0.4,
-      overflow: 'linebreak'
+      overflow: 'linebreak',
+      valign: 'middle'
     },
     headStyles: {
       fillColor: [248, 250, 252],
       textColor: [51, 65, 85],
-      fontStyle: 'bold'
+      fontStyle: 'bold',
+      cellPadding: { top: 8, right: 7, bottom: 8, left: 7 }
     },
     columnStyles: {
-      4: { halign: 'right' },
-      5: { halign: 'right' },
-      6: { textColor: [14, 116, 144], fontStyle: 'bold' }
+      0: { cellWidth: 78 },
+      2: { cellWidth: 70 },
+      3: { cellWidth: 78 },
+      4: { cellWidth: 72, halign: 'right' },
+      5: { cellWidth: 62, halign: 'right' },
+      6: { cellWidth: 40, halign: 'center', textColor: [14, 116, 144], fontStyle: 'bold' }
     },
     didDrawCell: (data) => {
       if (data.section !== 'body' || data.column.index !== 6) return;
@@ -159,10 +164,11 @@ export async function buildCustomerStatementPdf(params: {
     totalsY,
     { align: 'right' }
   );
-  totalsY += 16;
+  totalsY += 12;
   pdf.setDrawColor(15, 23, 42);
   pdf.setLineWidth(1);
-  pdf.line(margin, totalsY - 8, right, totalsY - 8);
+  pdf.line(margin, totalsY, right, totalsY);
+  totalsY += 20;
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(12);
   pdf.setTextColor(15, 23, 42);

@@ -1073,6 +1073,68 @@ async function markInvoiceViewed(tenantId: string, documentId: string) {
   await ref.set(patch, { merge: true });
 }
 
+function payReturnPage(
+  res: Response,
+  input: {
+    nursery: string;
+    number: string;
+    amount?: string;
+    outcome: 'received' | 'submitted' | 'canceled' | 'unknown';
+    retryUrl?: string;
+  }
+): void {
+  const nursery = escapeHtml(input.nursery || 'Nursery');
+  const number = input.number ? escapeHtml(input.number) : '';
+  const amount = input.amount ? escapeHtml(input.amount) : '';
+  const copy =
+    input.outcome === 'received'
+      ? {
+          title: 'Payment received',
+          detail: 'Thank you. This invoice is paid. You can close this page.'
+        }
+      : input.outcome === 'submitted'
+        ? {
+            title: 'Payment submitted',
+            detail:
+              'Your bank payment is processing. It can take a few business days to clear. You do not need to pay again. You can close this page.'
+          }
+        : input.outcome === 'canceled'
+          ? {
+              title: 'Payment not completed',
+              detail: 'No payment was made. You can return to the invoice and pay when you are ready.'
+            }
+          : {
+              title: 'Payment submitted',
+              detail:
+                'If you finished paying, you can close this page. The nursery will email you if anything else is needed.'
+            };
+  const retry =
+    input.outcome === 'canceled' && input.retryUrl
+      ? `<p style="margin:1.25rem 0 0;"><a href="${escapeHtml(input.retryUrl)}" style="display:inline-block;background:#0e7490;color:#fff;text-decoration:none;border-radius:12px;padding:0.75rem 1rem;font-weight:700;">Return to invoice</a></p>`
+      : '';
+  res
+    .status(200)
+    .set('Cache-Control', 'no-store')
+    .type('html')
+    .send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(copy.title)}</title>
+</head>
+<body style="margin:0;background:#f8fafc;color:#0f172a;font-family:Arial,sans-serif;">
+  <main style="max-width:28rem;margin:4rem auto;padding:1.5rem;background:#fff;border:1px solid #e2e8f0;border-radius:16px;">
+    <p style="margin:0;font-size:0.75rem;letter-spacing:0.08em;text-transform:uppercase;color:#64748b;">${nursery}</p>
+    <h1 style="margin:0.5rem 0 0;font-size:1.25rem;">${escapeHtml(copy.title)}</h1>
+    ${number ? `<p style="margin:0.75rem 0 0;font-size:1rem;">Invoice ${number}${amount ? ` · ${amount}` : ''}</p>` : ''}
+    <p style="margin:0.75rem 0 0;font-size:0.95rem;line-height:1.5;color:#334155;">${escapeHtml(copy.detail)}</p>
+    ${retry}
+  </main>
+</body>
+</html>`);
+}
+
 function payLinkPage(res: Response, status: number, message: string): void {
   const safe = escapeHtml(message || 'This pay link could not be opened.');
   res
@@ -1219,9 +1281,9 @@ async function openInvoiceCheckout(params: {
     }
   }
 
-  const durableUrl = customerPayUrl(
-    await ensureCustomerPayToken(tenantId, documentId, doc, payMethod)
-  );
+  const payToken = await ensureCustomerPayToken(tenantId, documentId, doc, payMethod);
+  const durableUrl = customerPayUrl(payToken);
+  const returnPath = `/pay/${encodeURIComponent(payToken)}/return`;
   const stripe = getStripe();
   const existingSessionId =
     payMethod === 'card'
@@ -1232,7 +1294,11 @@ async function openInvoiceCheckout(params: {
       const existing = await stripe.checkout.sessions.retrieve(existingSessionId, {
         stripeAccount: integration.accountId
       });
-      if (existing.status === 'open' && existing.url) {
+      if (
+        existing.status === 'open' &&
+        existing.url &&
+        String(existing.success_url || '').includes('/return')
+      ) {
         return { url: existing.url, sessionId: existing.id, durableUrl };
       }
     } catch (err) {
@@ -1320,8 +1386,8 @@ async function openInvoiceCheckout(params: {
           }
         : {}),
       line_items: lineItems,
-      success_url: `${appOrigin()}/?stripe_pay=success&documentId=${encodeURIComponent(documentId)}&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${appOrigin()}/?stripe_pay=cancel&documentId=${encodeURIComponent(documentId)}`,
+      success_url: `${appOrigin()}${returnPath}?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${appOrigin()}${returnPath}?canceled=1`,
       customer_email: customerEmail || undefined,
       metadata: payMeta,
       payment_intent_data: {
@@ -1864,6 +1930,94 @@ export function registerStripeRoutes(app: Express) {
 
   app.get('/pay/:token/checkout', openPayCheckout);
   app.post('/pay/:token/checkout', openPayCheckout);
+
+  app.get('/pay/:token/return', (req, res) => {
+    void (async () => {
+      try {
+        if (!isFirebaseAdminConfigured()) {
+          payLinkPage(res, 503, 'Pay links are unavailable right now.');
+          return;
+        }
+        const token = String(req.params.token || '').trim();
+        const located = await locatePayToken(token);
+        if (!located) {
+          payLinkPage(res, 404, 'This pay link was not found.');
+          return;
+        }
+        const docSnap = await getAdminDb()
+          .doc(`tenants/${located.tenantId}/documents/${located.documentId}`)
+          .get();
+        const tenantSnap = await getAdminDb().doc(`tenants/${located.tenantId}`).get();
+        const doc = docSnap.data() || {};
+        const nursery = String(tenantSnap.data()?.name || 'Nursery').trim() || 'Nursery';
+        const number = String(doc.documentNumber || '').trim();
+        const retryUrl = `/pay/${encodeURIComponent(token)}`;
+        if (String(req.query.canceled || '') === '1') {
+          payReturnPage(res, { nursery, number, outcome: 'canceled', retryUrl });
+          return;
+        }
+
+        const sessionId = String(req.query.session_id || '').trim();
+        let outcome: 'received' | 'submitted' | 'unknown' = 'unknown';
+        let amount = '';
+        if (sessionId.startsWith('cs_')) {
+          try {
+            const stripe = getStripe();
+            const integration = await loadIntegration(located.tenantId);
+            const session = await retrieveCheckoutSession(
+              stripe,
+              sessionId,
+              integration?.accountId || String(doc.stripeConnectedAccountId || '')
+            );
+            if (
+              session &&
+              sessionMatchesDocument(session, located.tenantId, located.documentId)
+            ) {
+              const paymentIntentId =
+                typeof session.payment_intent === 'string'
+                  ? session.payment_intent
+                  : session.payment_intent?.id;
+              if (session.payment_status === 'paid') {
+                outcome = 'received';
+                await markDocumentPaid({
+                  tenantId: located.tenantId,
+                  documentId: located.documentId,
+                  sessionId: session.id,
+                  paymentIntentId,
+                  amountTotal: session.amount_total,
+                  ...checkoutAmountMeta(session)
+                });
+              } else if (
+                checkoutPaymentIsProcessing(session) ||
+                session.status === 'complete'
+              ) {
+                outcome = 'submitted';
+                await markDocumentPaymentPending(located.tenantId, located.documentId);
+              }
+              if (typeof session.amount_total === 'number' && outcome !== 'unknown') {
+                amount = (session.amount_total / 100).toLocaleString('en-US', {
+                  style: 'currency',
+                  currency: 'USD'
+                });
+              }
+            }
+          } catch (err) {
+            console.warn('[stripe] pay return status', err);
+          }
+        }
+        payReturnPage(res, { nursery, number, outcome, amount });
+      } catch (err) {
+        console.error('[stripe] pay return page failed', err);
+        if (!res.headersSent) {
+          payLinkPage(
+            res,
+            500,
+            'If you finished paying, you can close this page. The nursery will see the payment.'
+          );
+        }
+      }
+    })();
+  });
 
   app.get('/pay/:token', (req, res) => {
     void (async () => {

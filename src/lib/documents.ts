@@ -18,7 +18,6 @@ import {
 } from './invoicing';
 import { deleteLinkedQuickbooksDocument, fetchHighestQuickbooksDocNumber } from './quickbooks';
 import { notifyPushEvent } from './pushNotifications';
-import { cardFeePilotTenant } from './cardFee';
 import { applyManualInvoicePayment, setRecordedInvoicePayment } from './manualPayment';
 
 let activeTenantId: string | null = null;
@@ -489,7 +488,9 @@ export function documentNumberStart(
   type: CustomerDocumentType,
   tenantId?: string | null
 ): number {
-  if (type === 'invoice' && cardFeePilotTenant({ id: tenantId })) return BAYOU_INVOICE_NUMBER_START;
+  if (type === 'invoice' && tenantId === 'bayou-state-plant-co-2805ux') {
+    return BAYOU_INVOICE_NUMBER_START;
+  }
   return DOCUMENT_NUMBER_START;
 }
 

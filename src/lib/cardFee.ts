@@ -13,9 +13,14 @@ export function normalizeCardFeePercent(value: number | null | undefined): numbe
   return rounded;
 }
 
+const CARD_FEE_TENANT_IDS = new Set([
+  'bayou-state-plant-co-2805ux',
+  'abbiella-farms-xitmok'
+]);
+
 /**
- * Card-fee checkout is only live for the Bayou State owner while it is being tested.
- * Other nurseries keep the combined card and bank pay link.
+ * Split bank and card pay links, with a card fee the nursery sets.
+ * Other nurseries keep one combined card-and-bank pay link.
  */
 export function cardFeePilotTenant(tenant: {
   id?: string | null;
@@ -23,11 +28,16 @@ export function cardFeePilotTenant(tenant: {
   publicAvailabilitySlug?: string | null;
 } | null | undefined): boolean {
   if (!tenant) return false;
-  if (tenant.id === 'bayou-state-plant-co-2805ux') return true;
+  if (tenant.id && CARD_FEE_TENANT_IDS.has(tenant.id)) return true;
   const slug = String(tenant.publicAvailabilitySlug || '').trim().toLowerCase();
-  if (slug === 'bayou-state') return true;
+  if (slug === 'bayou-state' || slug === 'abbiella-farms') return true;
   const name = String(tenant.name || '').trim().toLowerCase();
-  return name === 'bayou state plant co' || name.startsWith('bayou state');
+  return (
+    name === 'bayou state plant co' ||
+    name.startsWith('bayou state') ||
+    name === 'abbiella farms' ||
+    name.startsWith('abbiella farms')
+  );
 }
 
 export function cardPaymentsEnabled(

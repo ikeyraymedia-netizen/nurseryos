@@ -9,10 +9,12 @@ test('card fee is a percent of the balance, rounded to the cent', () => {
   assert.equal(cardFeeCents(0, 3), 0);
 });
 
-test('the card fee pilot is Bayou State only', () => {
+test('the card fee option is on for Bayou State and Abbiella Farms', () => {
   assert.equal(cardFeePilotTenant({ id: 'bayou-state-plant-co-2805ux' }), true);
   assert.equal(cardFeePilotTenant({ publicAvailabilitySlug: 'bayou-state' }), true);
   assert.equal(cardFeePilotTenant({ name: 'Bayou State Plant Co' }), true);
+  assert.equal(cardFeePilotTenant({ id: 'abbiella-farms-xitmok' }), true);
+  assert.equal(cardFeePilotTenant({ name: 'Abbiella Farms' }), true);
   assert.equal(cardFeePilotTenant({ id: 'other-nursery', name: 'Other Nursery' }), false);
   assert.equal(cardFeePilotTenant(null), false);
 });

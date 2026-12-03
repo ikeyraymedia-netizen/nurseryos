@@ -1148,6 +1148,8 @@ const extra = {
     chooseSubstitutePhoto: 'Foto de sustituto',
     chooseSubstitutePhotoPlaceholder: 'Seleccione la foto de un sustituto…',
     uploadPhoto: 'Subir foto',
+    takePhoto: 'Tomar foto',
+    choosePhoto: 'Elegir foto',
     photoUploading: 'Subiendo…',
     clearPhoto: 'Quitar foto',
     photoUploadFailed: 'No se pudo subir la foto.',

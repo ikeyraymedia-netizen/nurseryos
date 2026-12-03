@@ -1135,6 +1135,8 @@ const extra = {
     chooseSubstitutePhoto: 'Substitute photo',
     chooseSubstitutePhotoPlaceholder: 'Select a substitute photo…',
     uploadPhoto: 'Upload photo',
+    takePhoto: 'Take photo',
+    choosePhoto: 'Choose photo',
     photoUploading: 'Uploading…',
     clearPhoto: 'Clear photo',
     photoUploadFailed: 'Could not upload photo.',

@@ -41,6 +41,7 @@ import {
   Trash2,
   Image as ImageIcon,
   Upload,
+  Camera,
   GripVertical
 } from 'lucide-react';
 import { updateCustomerOrder, addCustomerOrder, subscribeToWeights, updateOrderItemCosts } from '../lib/db';
@@ -963,6 +964,172 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       setPhotoUploadBusyId(null);
     }
   }
+
+  const renderEstimatePhotoControls = (item: PlantOrderItem) => {
+    const photo = linePhotoUrl(item);
+    const busy = photoUploadBusyId === item.id;
+    const choices = inventoryPhotoChoices(item);
+    const selectedId = choices.find((plant) => plant.photoUrl === item.photoUrl)?.id || '';
+    const substituteId =
+      inventoryPhotos.find((plant) => plant.photoUrl === item.photoUrl)?.id || '';
+    const fromInventory = inventoryPhotos.find((plant) => plant.photoUrl === photo);
+    const onFile = (list: FileList | null) => {
+      const file = list?.[0];
+      if (file) void handleEstimatePhotoUpload(item, file);
+    };
+    const fileButton =
+      'relative inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-ink-200 bg-white px-3 py-2 text-[11px] font-bold text-ink-800';
+    const fileInput =
+      'absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed';
+    return (
+      <div className="space-y-2 print:hidden">
+        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(item.includePhotoLink)}
+            onChange={(e) => {
+              const on = e.target.checked;
+              if (!on) {
+                updateDraftLine(item.id, { includePhotoLink: false, photoUrl: null });
+                return;
+              }
+              const matched = matchedInventoryPhoto(item);
+              updateDraftLine(item.id, {
+                includePhotoLink: true,
+                photoUrl: matched?.photoUrl || item.photoUrl || null
+              });
+            }}
+            className="rounded border-slate-300 text-ink-600 focus:ring-ink-500"
+          />
+          <span className="text-[9px] font-bold uppercase tracking-wide text-slate-500 inline-flex items-center gap-1">
+            <ImageIcon className="h-3 w-3" />
+            {t('invoice.photoLink')}
+          </span>
+        </label>
+        <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-2 space-y-2">
+          {photo ? (
+            <div className="flex items-center gap-2">
+              <a href={photo} target="_blank" rel="noreferrer" className="shrink-0">
+                <img
+                  src={photo}
+                  alt=""
+                  className="h-16 w-16 rounded-lg object-cover border border-slate-200"
+                />
+              </a>
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-bold text-ink-800">
+                  {fromInventory
+                    ? t('invoice.photoFromInventory', {
+                        plant: `${fromInventory.plantName}${
+                          fromInventory.containerSize ? ` · ${fromInventory.containerSize}` : ''
+                        }`
+                      })
+                    : t('invoice.viewPhoto')}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => updateDraftLine(item.id, { photoUrl: null })}
+                  className="text-[10px] font-semibold text-rose-600 hover:underline"
+                >
+                  {t('invoice.clearPhoto')}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <p className="text-[10px] text-slate-500">
+              {choices.length === 0
+                ? t('invoice.photoNoInventoryMatch')
+                : t('invoice.photoPickOrUpload')}
+            </p>
+          )}
+          {item.includePhotoLink && choices.length > 1 && (
+            <label className="block">
+              <span className="text-[9px] font-bold uppercase tracking-wide text-slate-400">
+                {t('invoice.chooseInventoryPhoto')}
+              </span>
+              <select
+                value={selectedId}
+                onChange={(e) => {
+                  const plant = choices.find((row) => row.id === e.target.value);
+                  if (!plant?.photoUrl) return;
+                  updateDraftLine(item.id, { includePhotoLink: true, photoUrl: plant.photoUrl });
+                }}
+                className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-[11px] text-slate-800 focus:outline-none focus:ring-1 focus:ring-ink-600"
+              >
+                <option value="">{t('invoice.chooseInventoryPhotoPlaceholder')}</option>
+                {choices.map((plant) => (
+                  <option key={plant.id} value={plant.id}>
+                    {plant.plantName}
+                    {plant.containerSize ? ` · ${plant.containerSize}` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {item.includePhotoLink && (
+            <label className="block">
+              <span className="text-[9px] font-bold uppercase tracking-wide text-slate-400">
+                {t('invoice.chooseSubstitutePhoto')}
+              </span>
+              <select
+                value={substituteId}
+                onChange={(e) => {
+                  const plant = inventoryPhotos.find((row) => row.id === e.target.value);
+                  if (!plant?.photoUrl) return;
+                  updateDraftLine(item.id, { includePhotoLink: true, photoUrl: plant.photoUrl });
+                }}
+                className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-[11px] text-slate-800 focus:outline-none focus:ring-1 focus:ring-ink-600"
+              >
+                <option value="">
+                  {inventoryPhotos.length
+                    ? t('invoice.chooseSubstitutePhotoPlaceholder')
+                    : t('invoice.noInventoryPhotos')}
+                </option>
+                {inventoryPhotos.map((plant) => (
+                  <option key={plant.id} value={plant.id}>
+                    {plant.plantName}
+                    {plant.containerSize ? ` · ${plant.containerSize}` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <label className={fileButton}>
+              <Camera className="h-4 w-4" />
+              {busy ? t('invoice.photoUploading') : t('invoice.takePhoto')}
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                disabled={busy}
+                className={fileInput}
+                onChange={(e) => {
+                  onFile(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            <label className={fileButton}>
+              <Upload className="h-4 w-4" />
+              {busy ? t('invoice.photoUploading') : t('invoice.choosePhoto')}
+              <input
+                type="file"
+                accept="image/*"
+                disabled={busy}
+                className={fileInput}
+                onChange={(e) => {
+                  onFile(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </div>
+          {photoPickError && <p className="text-[10px] text-rose-600">{photoPickError}</p>}
+        </div>
+      </div>
+    );
+  };
 
   const addDraftLine = () => {
     const id = `line-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -5360,6 +5527,7 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                                 </span>
                               </label>
                             </div>
+                            {renderEstimatePhotoControls(item)}
                             <div className="flex items-center gap-2 min-w-0">
                               <span className="text-[10px] text-slate-400 shrink-0 w-10">Note</span>
                               <input

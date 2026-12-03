@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { BrandLogo } from './BrandLogo';
@@ -31,6 +31,7 @@ export function MfaSetupScreen({ user, onDone, onSignOut, onSkip, offerMoreFacto
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [verifySent, setVerifySent] = useState(false);
+  const verifyAutoSent = useRef(false);
   const [totpDone, setTotpDone] = useState(false);
   const [extraMessage, setExtraMessage] = useState<string | null>(null);
 
@@ -69,6 +70,12 @@ export function MfaSetupScreen({ user, onDone, onSignOut, onSkip, offerMoreFacto
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (blocker !== 'verify_email' || verifyAutoSent.current) return;
+    verifyAutoSent.current = true;
+    void handleSendVerify();
+  }, [blocker]);
 
   async function handleEnroll(e: FormEvent) {
     e.preventDefault();

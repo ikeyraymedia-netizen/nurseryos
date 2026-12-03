@@ -703,6 +703,69 @@ export function registerSecurityRoutes(app: Express): void {
     }
   });
 
+  app.post('/api/security/send-email-verification', async (req, res) => {
+    try {
+      const decoded = await bearerToken(req, false);
+      const user = await admin.auth().getUser(decoded.uid);
+      const email = String(user.email || '').trim().toLowerCase();
+      if (!email) throw httpError(400, 'This account has no email address.', 'email');
+      if (user.emailVerified) {
+        res.json({ ok: true, alreadyVerified: true });
+        return;
+      }
+      if (!noteHit(`verify-email:${decoded.uid}`, Date.now()).allowed) {
+        throw httpError(
+          429,
+          'A verification email was just sent. Check inbox and spam, then try again in a few minutes.',
+          'rate_limited'
+        );
+      }
+      const continueUrl = appUrl(req);
+      const safeContinue = /railway\.app|localhost|127\.0\.0\.1/i.test(continueUrl)
+        ? 'https://nurseryos.app'
+        : continueUrl;
+      let link = '';
+      try {
+        link = await admin.auth().generateEmailVerificationLink(email, {
+          url: safeContinue,
+          handleCodeInApp: false
+        });
+      } catch (err) {
+        try {
+          link = await admin.auth().generateEmailVerificationLink(email, {
+            url: 'https://nurseryos.app',
+            handleCodeInApp: false
+          });
+        } catch (fallbackErr) {
+          console.error(
+            '[security] verification link failed',
+            fallbackErr instanceof Error ? fallbackErr.message : err
+          );
+          throw httpError(
+            503,
+            'The verification email could not be sent. Try again in a minute.',
+            'email_failed'
+          );
+        }
+      }
+      const sent = await sendSecurityNotice(
+        email,
+        'Confirm your NurseryOS email',
+        `Confirm this email so you can finish signing in to NurseryOS.\n\n${link}\n\nIf you did not create this account, you can ignore this email.`
+      );
+      if (sent !== 'sent') {
+        throw httpError(
+          503,
+          'The verification email could not be sent. Try again in a minute.',
+          'email_failed'
+        );
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      sendErr(res, err);
+    }
+  });
+
   app.get('/api/security/mfa-status', async (req, res) => {
     try {
       const decoded = await requireSessionUser(req);

@@ -3,7 +3,6 @@ import {
   multiFactor,
   MultiFactorError,
   MultiFactorResolver,
-  sendEmailVerification,
   TotpMultiFactorGenerator,
   TotpSecret,
   User
@@ -53,7 +52,16 @@ export async function finishTotpEnrollment(
 }
 
 export async function sendVerificationEmail(user: User): Promise<void> {
-  await sendEmailVerification(user);
+  const token = await user.getIdToken();
+  const res = await fetch('/api/security/send-email-verification', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string; alreadyVerified?: boolean };
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not send the verification email.');
+  }
+  if (data.alreadyVerified) await user.reload();
 }
 
 export function isMfaRequiredError(err: unknown): err is MultiFactorError {

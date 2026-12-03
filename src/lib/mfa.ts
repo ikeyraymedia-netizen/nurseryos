@@ -51,6 +51,21 @@ export async function finishTotpEnrollment(
   await multiFactor(user).enroll(assertion, 'Authenticator app');
 }
 
+/** New accounts skip the verification email. An email change after the authenticator is on still has to be confirmed. */
+export async function confirmSignupEmail(user: User): Promise<void> {
+  const token = await user.getIdToken();
+  const res = await fetch('/api/security/confirm-signup-email', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not finish account setup.');
+  }
+  await user.reload();
+  await user.getIdToken(true);
+}
+
 export async function sendVerificationEmail(user: User): Promise<void> {
   const token = await user.getIdToken();
   const res = await fetch('/api/security/send-email-verification', {

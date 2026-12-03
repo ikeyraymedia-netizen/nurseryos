@@ -703,6 +703,28 @@ export function registerSecurityRoutes(app: Express): void {
     }
   });
 
+  app.post('/api/security/confirm-signup-email', async (req, res) => {
+    try {
+      const decoded = await bearerToken(req, false);
+      const user = await admin.auth().getUser(decoded.uid);
+      if (!user.email) throw httpError(400, 'This account has no email address.', 'email');
+      if (user.emailVerified) {
+        res.json({ ok: true });
+        return;
+      }
+      // A later email change stays unverified. This only covers first-time signup,
+      // before an authenticator app exists.
+      const enrolled = user.multiFactor?.enrolledFactors?.length || 0;
+      if (enrolled > 0) {
+        throw httpError(403, 'Confirm the new email before continuing.', 'email_change');
+      }
+      await admin.auth().updateUser(decoded.uid, { emailVerified: true });
+      res.json({ ok: true });
+    } catch (err) {
+      sendErr(res, err);
+    }
+  });
+
   app.post('/api/security/send-email-verification', async (req, res) => {
     try {
       const decoded = await bearerToken(req, false);

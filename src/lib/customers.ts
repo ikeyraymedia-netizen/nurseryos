@@ -594,133 +594,407 @@ export async function deduplicateCustomersByName(): Promise<{
   return { duplicateGroups, removed, remappedOrders, remappedDocuments };
 }
 
-export function parseCsvCustomers(text: string): Array<Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>> {
-  const rows = parseCsvRows(text);
-  if (rows.length === 0) return [];
+function customerHeader(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ');
+}
 
-  const normalize = (v: string) => v.trim().toLowerCase();
-  /** Prefer the longest alias match so "bill to name" does not win as an address column. */
-  const findIdx = (headers: string[], aliases: string[]) => {
-    let bestIdx = -1;
-    let bestLen = -1;
-    for (let i = 0; i < headers.length; i += 1) {
-      const h = headers[i];
-      for (const alias of aliases) {
-        if (!(h === alias || h.includes(alias))) continue;
-        if (h.includes('name') && !alias.includes('name')) continue;
-        if ((h.includes('email') || h.includes('e-mail')) && !alias.includes('mail')) continue;
-        if ((h.includes('phone') || h.includes('mobile')) && !alias.includes('phone')) continue;
-        if (alias.length > bestLen) {
-          bestIdx = i;
-          bestLen = alias.length;
-        }
+function customerNameScore(header: string): number {
+  if (!header || /type|tax|balance|status/.test(header)) return 0;
+  if (header.includes('first name') || header.includes('last name') || header.includes('full name')) return 1;
+  if (header.includes('company')) return 3;
+  if (header === 'name' || header === 'customer' || header === 'customer name' || header === 'client') return 4;
+  if (header.includes('display name')) return 5;
+  if (header.includes('customer') || header.includes('client') || header === 'business' || header === 'name') {
+    return 2;
+  }
+  return 0;
+}
+
+function emailScore(header: string): number {
+  if (!header || header.includes('fax')) return 0;
+  if (header === 'email' || header === 'e-mail' || header.includes('main email')) return 4;
+  if (header.includes('email') || header.includes('e-mail')) return 3;
+  return 0;
+}
+
+function phoneScore(header: string): number {
+  if (!header || header.includes('fax') || header.includes('alt') || header.includes('secondary')) return 0;
+  if (header.includes('main phone') || header.includes('primary phone')) return 5;
+  if (header === 'phone' || header === 'phone numbers' || header === 'telephone') return 4;
+  if (header.includes('phone') || header.includes('mobile') || header.includes('cell')) return 3;
+  return 0;
+}
+
+function notesScore(header: string): number {
+  if (!header) return 0;
+  if (header === 'notes' || header === 'note' || header === 'memo' || header === 'comment') return 3;
+  if (header.includes('note') || header.includes('memo') || header.includes('comment')) return 2;
+  return 0;
+}
+
+function pickHeader(headers: string[], score: (header: string) => number): number {
+  let bestIdx = -1;
+  let best = 0;
+  headers.forEach((header, index) => {
+    const value = score(header);
+    if (value > best) {
+      best = value;
+      bestIdx = index;
+    }
+  });
+  return bestIdx;
+}
+
+function isNumberedAddressHeader(header: string, kind: 'bill' | 'ship'): boolean {
+  if (kind === 'bill') {
+    return /^(?:bill(?:ing)?|pay)(?:\s*(?:to|address|addr))?(?:\s*line)?\s*\d+$/.test(header);
+  }
+  return /^ship(?:ping)?(?:\s*(?:to|address|addr))?(?:\s*line)?\s*\d+$/.test(header);
+}
+
+function numberedAddressColumns(headers: string[], kind: 'bill' | 'ship'): number[] {
+  return headers
+    .map((header, index) => ({ header, index }))
+    .filter((entry) => isNumberedAddressHeader(entry.header, kind))
+    .sort((a, b) => {
+      const aNum = Number(a.header.match(/(\d+)\s*$/)?.[1] || 0);
+      const bNum = Number(b.header.match(/(\d+)\s*$/)?.[1] || 0);
+      return aNum - bNum;
+    })
+    .map((entry) => entry.index);
+}
+
+function addressColumn(headers: string[], aliases: string[], skip: (header: string) => boolean): number {
+  let bestIdx = -1;
+  let bestLen = -1;
+  headers.forEach((header, index) => {
+    if (!header || skip(header)) return;
+    for (const alias of aliases) {
+      if (!(header === alias || header.includes(alias))) continue;
+      if (alias.length > bestLen) {
+        bestIdx = index;
+        bestLen = alias.length;
       }
     }
-    return bestIdx;
-  };
+  });
+  return bestIdx;
+}
 
-  const headerRowIdx = rows.findIndex((row) => {
-    const headers = row.map(normalize);
-    const hasName = findIdx(headers, ['name', 'customer', 'client', 'company', 'business']) >= 0;
-    const hasAnyContact = findIdx(headers, ['email', 'phone', 'mobile', 'cell']) >= 0;
+function tableCell(cols: string[], index: number): string {
+  if (index < 0) return '';
+  return String(cols[index] || '').trim();
+}
+
+function joinAddressLines(lines: string[]): string {
+  return lines.map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+}
+
+function composeStreetAddress(parts: {
+  lines: string[];
+  city?: string;
+  state?: string;
+  zip?: string;
+  country?: string;
+}): string {
+  const cityLine = [parts.city, [parts.state, parts.zip].filter(Boolean).join(' ')]
+    .filter(Boolean)
+    .join(', ');
+  const country =
+    parts.country && !/^united states(?: of america)?$/i.test(parts.country) ? parts.country : '';
+  return joinAddressLines([...parts.lines, cityLine, country]);
+}
+
+function firstAddress(parts: {
+  numbered: string[];
+  single: string;
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  country: string;
+}): string {
+  const numbered = parts.numbered.map((line) => line.trim()).filter(Boolean);
+  if (numbered.length) return joinAddressLines(numbered);
+  const single = parts.single.trim();
+  if (single) {
+    const extra = composeStreetAddress({
+      lines: [],
+      city: parts.city,
+      state: parts.state,
+      zip: parts.zip,
+      country: parts.country
+    });
+    if (extra && parts.city && !single.toLowerCase().includes(parts.city.toLowerCase())) {
+      return joinAddressLines([single, extra]);
+    }
+    return single;
+  }
+  return composeStreetAddress({
+    lines: [parts.street],
+    city: parts.city,
+    state: parts.state,
+    zip: parts.zip,
+    country: parts.country
+  });
+}
+
+function readableCustomerName(name: string): boolean {
+  const text = name.replace(/\u0000/g, '').trim();
+  if (text.length < 2 || text.length > 180) return false;
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFD]/.test(text)) return false;
+  return (text.match(/[A-Za-z]/g) || []).length >= 2;
+}
+
+export function parseCustomerTable(
+  rows: string[][]
+): Array<Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>> {
+  if (rows.length === 0) return [];
+
+  const normalized = rows.map((row) => row.map((cell) => String(cell ?? '')));
+  const headerRowIdx = normalized.findIndex((row) => {
+    const headers = row.map(customerHeader);
+    const hasName = pickHeader(headers, customerNameScore) >= 0;
+    const hasContact = pickHeader(headers, emailScore) >= 0 || pickHeader(headers, phoneScore) >= 0;
     const hasAddress = headers.some((header) =>
-      /ship\s*-?\s*to|pay\s*-?\s*to|bill\s*-?\s*to|address/.test(header)
+      /ship|pay|bill|address|street|city/.test(header)
     );
-    return hasName && (hasAnyContact || hasAddress);
+    return hasName && (hasContact || hasAddress);
   });
 
   const dataStartIdx = headerRowIdx >= 0 ? headerRowIdx + 1 : 0;
-  const headers = (headerRowIdx >= 0 ? rows[headerRowIdx] : rows[0]).map(normalize);
-
-  const nameIdx = findIdx(headers, ['name', 'customer', 'client', 'company', 'business']);
-  const emailIdx = findIdx(headers, ['email', 'e-mail', 'mail']);
-  const phoneIdx = findIdx(headers, ['phone', 'mobile', 'cell', 'telephone']);
-  const notesIdx = findIdx(headers, ['note', 'comment', 'memo']);
-  const billNameIdx = findIdx(headers, ['bill to name', 'billing name', 'bill name']);
-  const shipNameIdx = findIdx(headers, ['ship to name', 'shipping name', 'ship name']);
-  const billIdx = findIdx(headers, [
-    'pay to address',
-    'pay-to address',
-    'bill to address',
-    'billing address',
-    'bill address',
-    'bill-to address',
-    'billto address',
-    'billing addr',
-    'pay to',
-    'pay-to',
-    'payto',
-    'bill to',
-    'bill-to',
-    'billto'
-  ]);
-  const shipIdx = findIdx(headers, [
-    'ship to address',
-    'shipping address',
-    'ship address',
-    'ship-to address',
-    'shipto address',
-    'shipping addr',
-    'deliver to',
-    'delivery address',
-    'ship to',
-    'ship-to',
-    'shipto'
-  ]);
-  // Generic full-address column (QB contact list often uses "Address" with Bill:|Ship: inside).
-  let addressIdx = findIdx(headers, ['full address', 'complete address', 'address']);
-  if (addressIdx >= 0) {
-    const h = headers[addressIdx];
-    if (h.includes('email') || h.includes('e-mail') || h.includes('mail')) {
-      addressIdx = -1;
-    }
-    if (addressIdx === billIdx || addressIdx === shipIdx) {
-      addressIdx = -1;
-    }
-  }
+  const headers = (headerRowIdx >= 0 ? normalized[headerRowIdx] : normalized[0]).map(customerHeader);
+  const nameIdx = pickHeader(headers, customerNameScore);
+  const emailIdx = pickHeader(headers, emailScore);
+  const phoneIdx = pickHeader(headers, phoneScore);
+  const notesIdx = pickHeader(headers, notesScore);
+  const billNameIdx = addressColumn(headers, ['bill to name', 'billing name', 'bill name'], () => false);
+  const shipNameIdx = addressColumn(headers, ['ship to name', 'shipping name', 'ship name'], () => false);
+  const skipNumbered = (header: string) =>
+    isNumberedAddressHeader(header, 'bill') || isNumberedAddressHeader(header, 'ship');
+  const billIdx = addressColumn(
+    headers,
+    [
+      'pay to address',
+      'pay-to address',
+      'bill to address',
+      'billing address',
+      'bill address',
+      'bill-to address',
+      'billto address',
+      'billing addr',
+      'pay to',
+      'pay-to',
+      'payto',
+      'bill to',
+      'bill-to',
+      'billto'
+    ],
+    skipNumbered
+  );
+  const shipIdx = addressColumn(
+    headers,
+    [
+      'ship to address',
+      'shipping address',
+      'ship address',
+      'ship-to address',
+      'shipto address',
+      'shipping addr',
+      'deliver to',
+      'delivery address',
+      'ship to',
+      'ship-to',
+      'shipto'
+    ],
+    skipNumbered
+  );
+  const billLineIdxs = numberedAddressColumns(headers, 'bill');
+  const shipLineIdxs = numberedAddressColumns(headers, 'ship');
+  const billStreetIdx = addressColumn(
+    headers,
+    ['billing street', 'bill street', 'billing address 1', 'billing address1'],
+    skipNumbered
+  );
+  const shipStreetIdx = addressColumn(
+    headers,
+    ['shipping street', 'ship street', 'shipping address 1', 'shipping address1'],
+    skipNumbered
+  );
+  const streetIdx = addressColumn(headers, ['street address', 'street'], (header) =>
+    header.includes('bill') || header.includes('ship') || header.includes('pay')
+  );
+  const billCityIdx = addressColumn(headers, ['billing city', 'bill city'], () => false);
+  const shipCityIdx = addressColumn(headers, ['shipping city', 'ship city'], () => false);
+  const cityIdx = headers.findIndex((header) => header === 'city');
+  const billStateIdx = addressColumn(headers, ['billing state', 'bill state', 'billing province'], () => false);
+  const shipStateIdx = addressColumn(headers, ['shipping state', 'ship state', 'shipping province'], () => false);
+  const stateIdx = headers.findIndex((header) => header === 'state' || header === 'state/province');
+  const billZipIdx = addressColumn(headers, ['billing zip', 'billing postal', 'bill zip', 'bill postal'], () => false);
+  const shipZipIdx = addressColumn(
+    headers,
+    ['shipping zip', 'shipping postal', 'ship zip', 'ship postal'],
+    () => false
+  );
+  const zipIdx = headers.findIndex(
+    (header) => header === 'zip' || header === 'zip code' || header === 'postal code' || header === 'postal'
+  );
+  const billCountryIdx = addressColumn(headers, ['billing country', 'bill country'], () => false);
+  const shipCountryIdx = addressColumn(headers, ['shipping country', 'ship country'], () => false);
+  const countryIdx = headers.findIndex((header) => header === 'country');
+  const activeIdx = headers.findIndex((header) => header === 'active status' || header === 'active');
+  let addressIdx = addressColumn(headers, ['full address', 'complete address', 'address'], (header) =>
+    header.includes('email') ||
+    header.includes('e-mail') ||
+    header.includes('mail') ||
+    header.includes('bill') ||
+    header.includes('ship') ||
+    header.includes('pay') ||
+    header.includes('street')
+  );
+  if (addressIdx === billIdx || addressIdx === shipIdx) addressIdx = -1;
 
   const resolvedNameIdx = nameIdx >= 0 ? nameIdx : 0;
+  const hasExplicitBill =
+    billIdx >= 0 ||
+    billLineIdxs.length > 0 ||
+    billStreetIdx >= 0 ||
+    billCityIdx >= 0 ||
+    billStateIdx >= 0 ||
+    billZipIdx >= 0;
+  const hasExplicitShip =
+    shipIdx >= 0 ||
+    shipLineIdxs.length > 0 ||
+    shipStreetIdx >= 0 ||
+    shipCityIdx >= 0 ||
+    shipStateIdx >= 0 ||
+    shipZipIdx >= 0;
 
-  return rows
+  const parsed = normalized
     .slice(dataStartIdx)
     .map((cols) => {
-      const name = (cols[resolvedNameIdx] || '').trim();
-      const email = emailIdx >= 0 ? (cols[emailIdx] || '').trim() : '';
-      const phone = phoneIdx >= 0 ? (cols[phoneIdx] || '').trim() : '';
-      const rawNotes = notesIdx >= 0 ? (cols[notesIdx] || '').trim() : '';
+      const active = tableCell(cols, activeIdx).toLowerCase();
+      if (active === 'inactive' || active === 'no' || active === 'false' || active === '0') return null;
+
+      const name = tableCell(cols, resolvedNameIdx);
+      const email = tableCell(cols, emailIdx);
+      const phone = tableCell(cols, phoneIdx);
+      const rawNotes = tableCell(cols, notesIdx);
       const fromNote = addressFromCustomerNote(rawNotes);
-      const billingName = billNameIdx >= 0 ? (cols[billNameIdx] || '').trim() : '';
-      const shippingName = shipNameIdx >= 0 ? (cols[shipNameIdx] || '').trim() : '';
-      const billCell = billIdx >= 0 ? (cols[billIdx] || '').trim() : '';
-      const shipCell = shipIdx >= 0 ? (cols[shipIdx] || '').trim() : '';
-      const addressCell = addressIdx >= 0 ? (cols[addressIdx] || '').trim() : '';
+      const useGenericBillParts = billIdx < 0 && billLineIdxs.length === 0 && billStreetIdx < 0;
+      const billCell = firstAddress({
+        numbered: billLineIdxs.map((index) => tableCell(cols, index)),
+        single: tableCell(cols, billIdx),
+        street:
+          tableCell(cols, billStreetIdx) || (useGenericBillParts ? tableCell(cols, streetIdx) : ''),
+        city: tableCell(cols, billCityIdx) || (useGenericBillParts ? tableCell(cols, cityIdx) : ''),
+        state: tableCell(cols, billStateIdx) || (useGenericBillParts ? tableCell(cols, stateIdx) : ''),
+        zip: tableCell(cols, billZipIdx) || (useGenericBillParts ? tableCell(cols, zipIdx) : ''),
+        country:
+          tableCell(cols, billCountryIdx) || (useGenericBillParts ? tableCell(cols, countryIdx) : '')
+      });
+      const shipCell = firstAddress({
+        numbered: shipLineIdxs.map((index) => tableCell(cols, index)),
+        single: tableCell(cols, shipIdx),
+        street: tableCell(cols, shipStreetIdx),
+        city: tableCell(cols, shipCityIdx),
+        state: tableCell(cols, shipStateIdx),
+        zip: tableCell(cols, shipZipIdx),
+        country: tableCell(cols, shipCountryIdx)
+      });
       const addresses = resolveImportedAddresses({
         billCell: billCell || fromNote.billingAddress || '',
         shipCell: shipCell || fromNote.shippingAddress || '',
-        addressCell,
-        hasBillColumn: billIdx >= 0 || Boolean(fromNote.billingAddress),
-        hasShipColumn: shipIdx >= 0 || Boolean(fromNote.shippingAddress)
+        addressCell: tableCell(cols, addressIdx),
+        hasBillColumn:
+          hasExplicitBill || streetIdx >= 0 || cityIdx >= 0 || Boolean(fromNote.billingAddress),
+        hasShipColumn: hasExplicitShip || Boolean(fromNote.shippingAddress)
       });
 
       return withSplitCustomerAddresses({
         name,
         contactEmail: email || undefined,
         phone: phone || undefined,
-        billingName: billingName || undefined,
+        billingName: tableCell(cols, billNameIdx) || undefined,
         billingAddress: addresses.billingAddress,
-        shippingName: shippingName || undefined,
+        shippingName: tableCell(cols, shipNameIdx) || undefined,
         shippingAddress: addresses.shippingAddress,
         receiverAddress: addresses.shippingAddress,
         notes: fromNote.isAddressNote ? undefined : rawNotes || undefined
       });
     })
-    .filter((row) => {
-      if (!row.name) return false;
+    .filter((row): row is NonNullable<typeof row> => {
+      if (!row?.name || !readableCustomerName(row.name)) return false;
       const lower = row.name.toLowerCase();
       if (lower.includes('customer contact list')) return false;
-      if (lower.startsWith('wednesday,')) return false;
+      if (/^(monday|tuesday|wednesday|thursday|friday|saturday|sunday),/.test(lower)) return false;
+      if (lower === 'total' || lower === 'all dates' || lower === 'customer') return false;
       return true;
     });
+
+  const names = new Set(parsed.map((row) => row.name.trim().toLowerCase()));
+  return parsed.filter((row) => {
+    const parent = row.name.split(':')[0]?.trim().toLowerCase();
+    if (!parent || parent === row.name.trim().toLowerCase()) return true;
+    return !names.has(parent);
+  });
+}
+
+export function parseCsvCustomers(text: string): Array<Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>> {
+  return parseCustomerTable(parseCsvRows(text.replace(/^\uFEFF/, '')));
+}
+
+function isExcelUpload(bytes: Uint8Array, fileName: string): boolean {
+  const name = fileName.toLowerCase();
+  if (name.endsWith('.xlsx') || name.endsWith('.xls')) return true;
+  return (
+    (bytes[0] === 0x50 && bytes[1] === 0x4b) ||
+    (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0)
+  );
+}
+
+function decodeSpreadsheetText(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(bytes);
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(bytes);
+  }
+  const sample = bytes.subarray(0, Math.min(bytes.length, 240));
+  let nulls = 0;
+  for (const byte of sample) if (byte === 0) nulls += 1;
+  if (sample.length > 20 && nulls / sample.length > 0.2) {
+    return new TextDecoder('utf-16le').decode(bytes);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+/** QuickBooks customer exports are often Excel, or a CSV saved as UTF-16. */
+export async function parseCustomerUpload(
+  buffer: ArrayBuffer,
+  fileName = ''
+): Promise<Array<Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>>> {
+  const bytes = new Uint8Array(buffer);
+  if (isExcelUpload(bytes, fileName)) {
+    const XLSX = await import('xlsx');
+    const workbook = XLSX.read(buffer, { type: 'array' });
+    let best: Array<Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>> = [];
+    for (const sheetName of workbook.SheetNames) {
+      const sheet = workbook.Sheets[sheetName];
+      const grid = XLSX.utils.sheet_to_json<(string | number | boolean | null)[]>(sheet, {
+        header: 1,
+        defval: '',
+        raw: false,
+        blankrows: false
+      });
+      const table = grid.map((row) =>
+        (Array.isArray(row) ? row : []).map((cell) => String(cell ?? '').trim())
+      );
+      const parsed = parseCustomerTable(table);
+      if (parsed.length > best.length) best = parsed;
+    }
+    return best;
+  }
+  return parseCsvCustomers(decodeSpreadsheetText(bytes));
 }
 
 function parseCsvRows(text: string): string[][] {

@@ -449,7 +449,7 @@ const extra = {
     markSelectedPaidTitle: 'Marcar {{n}} facturas pagadas',
     markSelectedPaidDone: 'Se marcaron {{n}} facturas pagadas · {{ref}}.',
     markPaidSameCustomer: 'Las facturas seleccionadas deben ser del mismo cliente para marcarlas pagadas con un solo pago.',
-    uploadCsv: 'Subir CSV de clientes',
+    uploadCsv: 'Subir lista de clientes',
     exportBackup: 'Exportar respaldo',
     removeDuplicates: 'Eliminar duplicados ({{n}})',
     deleteAll: 'Eliminar todos los clientes',
@@ -466,7 +466,8 @@ const extra = {
       'Permiso denegado. Publique las firestore.rules más recientes en Firebase Console (pestaña Rules en su base de datos AI Studio), luego actualice la página e intente de nuevo.',
     addFailed: 'No se pudo agregar el cliente.',
     updateFailed: 'No se pudo actualizar el cliente.',
-    csvFormatError: 'El CSV necesita un encabezado de nombre (opcional: correo, teléfono, enviar a, pagar a).',
+    csvFormatError:
+      'Este archivo necesita una columna de nombre. Sirve el Excel o CSV de QuickBooks.',
     notesPlaceholder: 'Nota opcional. Las direcciones van en Enviar a y Facturar a.',
     noNewImported: 'No se importaron clientes nuevos (se omitieron nombres ya en su lista).',
     importedCustomers: 'Importados {{n}} cliente(s) nuevo(s) (se omitieron nombres existentes).',

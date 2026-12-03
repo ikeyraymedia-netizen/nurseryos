@@ -445,7 +445,7 @@ const extra = {
     markSelectedPaidTitle: 'Mark {{n}} invoices paid',
     markSelectedPaidDone: 'Marked {{n}} invoices paid · {{ref}}.',
     markPaidSameCustomer: 'Selected invoices must be for the same customer to mark them paid with one payment.',
-    uploadCsv: 'Upload Customer CSV',
+    uploadCsv: 'Upload customer list',
     exportBackup: 'Export backup',
     removeDuplicates: 'Remove duplicates ({{n}})',
     deleteAll: 'Delete all customers',
@@ -462,7 +462,8 @@ const extra = {
       'Permission denied. Publish the latest firestore.rules in Firebase Console (Rules tab on your AI Studio database), then hard refresh and try again.',
     addFailed: 'Failed to add customer.',
     updateFailed: 'Failed to update customer.',
-    csvFormatError: 'CSV needs a name header (optional: email, phone, ship to, pay to).',
+    csvFormatError:
+      'This file needs a customer name column. QuickBooks Excel or CSV both work.',
     notesPlaceholder: 'Optional note. Addresses belong in Ship To and Bill To.',
     noNewImported: 'No new customers imported (names already in your list were skipped).',
     importedCustomers: 'Imported {{n}} new customer(s) (existing names were skipped).',

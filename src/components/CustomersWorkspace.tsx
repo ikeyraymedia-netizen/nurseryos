@@ -24,7 +24,7 @@ import {
   PlantOrderItem,
   Truck
 } from '../types';
-import { addCustomer, bulkImportCustomers, countDuplicateCustomerNames, deduplicateCustomersByName, deleteAllCustomers, parseCsvCustomers, repairCombinedCustomerAddresses, updateCustomer, withSplitCustomerAddresses } from '../lib/customers';
+import { addCustomer, bulkImportCustomers, countDuplicateCustomerNames, deduplicateCustomersByName, deleteAllCustomers, parseCustomerUpload, repairCombinedCustomerAddresses, updateCustomer, withSplitCustomerAddresses } from '../lib/customers';
 import {
     listAllDocuments,
     invoiceAmountPaid,
@@ -935,8 +935,7 @@ export function CustomersWorkspace({
     setBusy(true);
     setMessage(null);
     try {
-      const text = await file.text();
-      const parsed = parseCsvCustomers(text);
+      const parsed = await parseCustomerUpload(await file.arrayBuffer(), file.name);
       if (parsed.length === 0) {
         throw new Error(t('customers.csvFormatError'));
       }
@@ -2157,7 +2156,7 @@ export function CustomersWorkspace({
                   {t('customers.uploadCsv')}
                   <input
                     type="file"
-                    accept=".csv,text/csv"
+                    accept=".csv,.xlsx,.xls,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                     className="hidden"
                     onChange={(e) => {
                       const file = e.target.files?.[0];

@@ -73,6 +73,8 @@ export const BillOfLadingModal: React.FC<BillOfLadingModalProps> = ({
   const t = useT();
   const { locale } = useLocale();
   const logoSrc = nurseryLogoSrc || resolveNurseryLogoSrc(nurseryName);
+  const shipperName = (nurseryName || 'NurseryOS').trim();
+  const bayouShipperPhone = /^bayou state\b/i.test(shipperName);
   const truckName = String(truck?.name || t('bol.defaultTruckName'));
   const directShipBol = Boolean(directShipMode);
   const safeOrders = Array.isArray(orders) ? orders : [];
@@ -1343,13 +1345,13 @@ export const BillOfLadingModal: React.FC<BillOfLadingModalProps> = ({
                     {t('bol.shipperOrigin')}
                   </h3>
                   <div className="text-[11px] text-gray-800 font-medium leading-relaxed">
-                    <p className="font-black text-xs text-gray-950">BAYOU STATE PLANT CO</p>
+                    <p className="font-black text-xs text-gray-950">{shipperName.toUpperCase()}</p>
                     <p className="mt-1 font-semibold">{t('bol.nurseryLoading')}</p>
                     <p className="mt-2 text-gray-400 font-mono text-[10px] uppercase font-bold tracking-wider">
                       {t('bol.mailingPickup')}
                     </p>
                     <p className="font-mono whitespace-pre-wrap mt-0.5 text-gray-700 leading-normal">{shipperAddress}</p>
-                    <p className="mt-2">{t('bol.phone')}</p>
+                    {bayouShipperPhone && <p className="mt-2">{t('bol.phone')}</p>}
                     <p>{t('bol.logisticsContact')}</p>
                   </div>
                 </div>

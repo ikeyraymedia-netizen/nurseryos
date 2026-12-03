@@ -1201,6 +1201,8 @@ const extra = {
     payLinkChoiceStripe: 'Stripe',
     stripeNotReady:
       'Conecte Stripe en Equipo antes de enviar un enlace de Stripe. La factura igual se sincroniza con QuickBooks.',
+    stripeChargesOff:
+      'Stripe está conectado, pero los cobros aún no están activos. Termine la configuración en Ajustes y luego esta factura podrá cobrarse.',
     stripePayLinkFailed: 'No se pudo crear el enlace de pago de Stripe.',
     createStripePayLink: 'Copiar enlace de pago de Stripe',
     copyBankPayLink: 'Copiar enlace de pago por banco',

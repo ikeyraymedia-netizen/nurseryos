@@ -327,6 +327,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   /** Only include a Stripe pay button when Stripe is actually connected. */
   const [includePayLinkInEmail, setIncludePayLinkInEmail] = useState(true);
   const [stripePaymentsReady, setStripePaymentsReady] = useState(false);
+  const [stripeConnected, setStripeConnected] = useState(false);
+  const [stripeStatusKnown, setStripeStatusKnown] = useState(false);
   const [vendorSuggestions, setVendorSuggestions] = useState<string[]>(DEFAULT_VENDORS);
   // Initialize or reload states when order / document type changes
   useEffect(() => {
@@ -2189,19 +2191,26 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
   useEffect(() => {
     if (!isOpen || !tenantId || !canCollectPayments) {
       setStripePaymentsReady(false);
+      setStripeConnected(false);
+      setStripeStatusKnown(false);
       return;
     }
     let cancelled = false;
     void fetchStripeStatus(tenantId)
       .then((status) => {
         if (cancelled) return;
-        const ready = Boolean(status.connected && status.chargesEnabled);
+        const connected = Boolean(status.connected);
+        const ready = connected && Boolean(status.chargesEnabled);
+        setStripeConnected(connected);
         setStripePaymentsReady(ready);
+        setStripeStatusKnown(true);
         if (!canUseQuickbooks) setIncludePayLinkInEmail(ready);
       })
       .catch(() => {
         if (cancelled) return;
+        setStripeConnected(false);
         setStripePaymentsReady(false);
+        setStripeStatusKnown(true);
         if (!canUseQuickbooks) setIncludePayLinkInEmail(false);
       });
     return () => {
@@ -3151,7 +3160,9 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
     }
 
     if (useStripePayLinks && !stripePaymentsReady) {
-      throw new Error(t('invoice.stripeNotReady'));
+      throw new Error(
+        t(stripeConnected ? 'invoice.stripeChargesOff' : 'invoice.stripeNotReady')
+      );
     }
 
     if (useQboPayLinks) {
@@ -4038,6 +4049,69 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
             </button>
           </div>
 
+          {tenantId && (useQboPayLinks || useStripePayLinks) && documentType === 'invoice' && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50 p-2.5 space-y-2">
+              <p className="text-[10px] font-black uppercase tracking-wide text-sky-950">
+                {useStripePayLinks ? t('invoice.createStripePayLink') : t('invoice.createPayLink')}
+              </p>
+              {useStripePayLinks && !isFullyPaid && stripeStatusKnown && !stripePaymentsReady && (
+                <p className="text-[10px] leading-relaxed text-violet-950">
+                  {t(stripeConnected ? 'invoice.stripeChargesOff' : 'invoice.stripeNotReady')}
+                </p>
+              )}
+              {!isFullyPaid && (
+                <button
+                  type="button"
+                  onClick={() => void handleCreatePayLink()}
+                  disabled={isCreatingPayLink || !savedDocumentId}
+                  className="w-full py-2.5 px-4 bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-sm transition-all flex items-center justify-center space-x-2"
+                  title={savedDocumentId ? undefined : t('invoice.saveFirstPayLink')}
+                >
+                  <DollarSign className="h-4 w-4" />
+                  <span>
+                    {isCreatingPayLink
+                      ? useStripePayLinks
+                        ? t(
+                            cardFeePilot
+                              ? 'invoice.creatingBankPayLink'
+                              : 'invoice.creatingStripePayLink'
+                          )
+                        : t('invoice.creatingPayLink')
+                      : payLinkMessage ||
+                        (savedDocumentId
+                          ? useStripePayLinks
+                            ? t(cardFeePilot ? 'invoice.copyBankPayLink' : 'invoice.createStripePayLink')
+                            : t('invoice.createPayLink')
+                          : t('invoice.saveFirstPayLink'))}
+                  </span>
+                </button>
+              )}
+              {tenantId && useStripePayLinks && !isFullyPaid && cardAllowed && (
+                <button
+                  type="button"
+                  onClick={() => void handleCreateCardPayLink()}
+                  disabled={isCreatingCardPayLink || !savedDocumentId}
+                  className="w-full py-2.5 px-4 bg-ink-700 hover:bg-ink-800 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-sm"
+                >
+                  <DollarSign className="h-4 w-4" />
+                  <span>
+                    {isCreatingCardPayLink
+                      ? t('invoice.creatingCardPayLink')
+                      : t('invoice.copyCardPayLink')}
+                  </span>
+                </button>
+              )}
+              {activePayLinkUrl && !isFullyPaid && (
+                <p className="text-[10px] text-sky-900 leading-relaxed break-all">
+                  {activePayLinkUrl}
+                </p>
+              )}
+              {!savedDocumentId && !isFullyPaid && (
+                <p className="text-[10px] font-semibold text-sky-900">{t('invoice.saveFirstPayLink')}</p>
+              )}
+            </div>
+          )}
+
           {documentType === 'invoice' && lifecycle && (
             <div
               className={`rounded-xl border px-3 py-2 text-[11px] font-bold ${
@@ -4793,68 +4867,6 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
             )}
 
             <div className="border-t border-gray-200 pt-3 space-y-2">
-              {tenantId &&
-                (useQboPayLinks || useStripePayLinks) &&
-                documentType === 'invoice' && (
-                <button
-                  type="button"
-                  onClick={() => void handleCreatePayLink()}
-                  disabled={isCreatingPayLink || !savedDocumentId || isFullyPaid}
-                  className="w-full py-2.5 px-4 bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-sm transition-all flex items-center justify-center space-x-2"
-                  title={
-                    isFullyPaid
-                      ? t('invoice.alreadyPaidTitle')
-                      : savedDocumentId
-                        ? useStripePayLinks
-                          ? t(cardFeePilot ? 'invoice.copyBankPayLink' : 'invoice.createStripePayLink')
-                          : t('invoice.createPayLink')
-                        : t('invoice.saveFirst')
-                  }
-                >
-                  <DollarSign className="h-4 w-4" />
-                  <span>
-                    {isFullyPaid
-                      ? t('invoice.invoicePaidBtn')
-                      : isCreatingPayLink
-                        ? useStripePayLinks
-                          ? t(
-                              cardFeePilot
-                                ? 'invoice.creatingBankPayLink'
-                                : 'invoice.creatingStripePayLink'
-                            )
-                          : t('invoice.creatingPayLink')
-                        : payLinkMessage ||
-                          (useStripePayLinks
-                            ? t(cardFeePilot ? 'invoice.copyBankPayLink' : 'invoice.createStripePayLink')
-                            : t('invoice.createPayLink'))}
-                  </span>
-                </button>
-              )}
-              {tenantId && useStripePayLinks && documentType === 'invoice' && cardAllowed && (
-                <button
-                  type="button"
-                  onClick={() => void handleCreateCardPayLink()}
-                  disabled={isCreatingCardPayLink || !savedDocumentId || isFullyPaid}
-                  className="w-full py-2.5 px-4 bg-ink-700 hover:bg-ink-800 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-sm transition-all flex items-center justify-center space-x-2"
-                  title={t('invoice.copyCardPayLink')}
-                >
-                  <DollarSign className="h-4 w-4" />
-                  <span>
-                    {isCreatingCardPayLink
-                      ? t('invoice.creatingCardPayLink')
-                      : t('invoice.copyCardPayLink')}
-                  </span>
-                </button>
-              )}
-
-              {activePayLinkUrl && !isFullyPaid && (
-                <p className="text-[10px] text-sky-800 bg-sky-50 border border-sky-100 rounded-lg px-2.5 py-2 leading-relaxed break-all">
-                  {useStripePayLinks
-                    ? t('invoice.stripePayLinkReadyCustomer')
-                    : t('invoice.payLinkReadyCustomer')}
-                </p>
-              )}
-
               {tenantId && canUseQuickbooks && (
                 <button
                   type="button"
@@ -6125,6 +6137,25 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                             {remitAddress}
                           </span>
                         </>
+                      )}
+                      {useStripePayLinks && !isFullyPaid && (
+                        <span className="mt-3 block">
+                          <span className="block font-black uppercase tracking-wider text-gray-950">
+                            {t('invoice.createStripePayLink')}
+                          </span>
+                          {activePayLinkUrl ? (
+                            <a
+                              href={activePayLinkUrl}
+                              className="block font-semibold text-sky-800 break-all"
+                            >
+                              {activePayLinkUrl}
+                            </a>
+                          ) : (
+                            <span className="block font-semibold text-gray-700 print:hidden">
+                              {t('invoice.saveFirstPayLink')}
+                            </span>
+                          )}
+                        </span>
                       )}
                     </p>
                   </div>

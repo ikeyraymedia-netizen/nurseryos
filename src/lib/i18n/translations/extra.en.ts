@@ -1188,6 +1188,8 @@ const extra = {
     payLinkChoiceStripe: 'Stripe',
     stripeNotReady:
       'Connect Stripe in Team before a Stripe link can be sent. The invoice still syncs to QuickBooks.',
+    stripeChargesOff:
+      'Stripe is connected, but charges are not on yet. Finish setup in Settings, then this invoice can take a payment.',
     stripePayLinkFailed: 'Could not create the Stripe pay link.',
     createStripePayLink: 'Copy Stripe pay link',
     copyBankPayLink: 'Copy bank pay link',

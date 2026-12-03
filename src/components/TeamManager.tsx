@@ -1430,8 +1430,9 @@ export function TeamManager({
             <p className="text-xs text-ink-900/80 mb-3">
               Select one or more roles for the invite. Office gets customers, invoices, and reports
               (no yard tabs). Sales gets customers, orders, trucks, and invoices, with inventory
-              view-only and no tasks. Supervisor runs trucks without pricing. Inventory is plant stock
-              only. Example: Inventory + Loader for stock plus truck checkoff.
+              view-only and no tasks. Supervisor runs trucks without pricing. Crew Leader only sees
+              tasks and can assign them. Inventory is plant stock only. Example: Inventory + Loader
+              for stock plus truck checkoff.
             </p>
             <div className="flex flex-wrap gap-1.5 mb-3">
               {ASSIGNABLE.map((role) => {

@@ -49,6 +49,10 @@ service cloud.firestore {
       return hasMemberRole(tenantId, 'supervisor');
     }
 
+    function isCrewLeader(tenantId) {
+      return hasMemberRole(tenantId, 'crewLeader');
+    }
+
     function isOffice(tenantId) {
       return hasMemberRole(tenantId, 'office');
     }
@@ -320,8 +324,8 @@ service cloud.firestore {
 
       match /tasks/{taskId} {
         allow read: if isMember(tenantId);
-        allow create, delete: if isAdminOrOwner(tenantId) || isSupervisor(tenantId);
-        allow update: if isAdminOrOwner(tenantId) || isSupervisor(tenantId)
+        allow create, delete: if isAdminOrOwner(tenantId) || isSupervisor(tenantId) || isCrewLeader(tenantId);
+        allow update: if isAdminOrOwner(tenantId) || isSupervisor(tenantId) || isCrewLeader(tenantId)
           || (
             isMember(tenantId)
             && resource.data.assigneeUserId == request.auth.uid

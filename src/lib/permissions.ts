@@ -68,6 +68,7 @@ const ROLE_RANK: Record<MemberRole, number> = {
   supervisor: 3,
   office: 3,
   sales: 3,
+  crewLeader: 2,
   loader: 2,
   inventory: 1
 };
@@ -76,6 +77,7 @@ const ALL_ROLES: MemberRole[] = [
   'owner',
   'admin',
   'supervisor',
+  'crewLeader',
   'office',
   'sales',
   'loader',
@@ -85,6 +87,7 @@ const ALL_ROLES: MemberRole[] = [
 const ASSIGNABLE_ROLES: Exclude<MemberRole, 'owner'>[] = [
   'admin',
   'supervisor',
+  'crewLeader',
   'office',
   'sales',
   'loader',
@@ -333,6 +336,53 @@ export function getPermissionsForRole(role: MemberRole): AppPermissions {
         canUseRetailPOS: false,
         canAskYardAi: false
       };
+    case 'crewLeader':
+      // Tasks only: assign work and check it off. No yard, office, or purchasing access.
+      return {
+        canViewDirectShipOrders: false,
+        canViewOrders: false,
+        canViewTrucks: false,
+        canCheckOffLoading: false,
+        canEditOrders: false,
+        canDeleteOrders: false,
+        canBuildTrucks: false,
+        canEditTrucks: false,
+        canDeleteTrucks: false,
+        canUploadOrders: false,
+        canViewInvoices: false,
+        canViewPricing: false,
+        canViewCustomers: false,
+        canEditCustomers: false,
+        canViewBOL: false,
+        canUseVendors: false,
+        canTextVendors: false,
+        canViewProfit: false,
+        canEditCost: false,
+        canManageStripe: false,
+        canCollectPayments: false,
+        canUseQuickbooks: false,
+        canEditWeights: false,
+        canViewInventory: false,
+        canEditInventory: false,
+        canUploadInventory: false,
+        canManageTeam: false,
+        canViewReports: false,
+        canViewTasks: true,
+        canAssignTasks: true,
+        canCompleteTasks: true,
+        canViewPurchasing: false,
+        canViewPurchasingDesk: false,
+        canUploadVendorAvailability: false,
+        canEditVendors: false,
+        canEditPurchaseOrders: false,
+        canReceivePurchases: false,
+        canManageVendorBills: false,
+        canManageBillPay: false,
+        canPayVendorBills: false,
+        canPayVendorBillsMelio: false,
+        canUseRetailPOS: false,
+        canAskYardAi: false
+      };
     case 'loader':
       return {
         canViewDirectShipOrders: false,
@@ -457,6 +507,8 @@ export function roleLabel(role: MemberRole): string {
       return 'Admin';
     case 'supervisor':
       return 'Supervisor';
+    case 'crewLeader':
+      return 'Crew Leader';
     case 'office':
       return 'Office';
     case 'sales':

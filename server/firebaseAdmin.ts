@@ -176,6 +176,7 @@ export type MemberRoleName =
   | 'owner'
   | 'admin'
   | 'supervisor'
+  | 'crewLeader'
   | 'office'
   | 'sales'
   | 'loader'

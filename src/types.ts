@@ -1,4 +1,12 @@
-export type MemberRole = 'owner' | 'admin' | 'supervisor' | 'office' | 'sales' | 'loader' | 'inventory';
+export type MemberRole =
+  | 'owner'
+  | 'admin'
+  | 'supervisor'
+  | 'crewLeader'
+  | 'office'
+  | 'sales'
+  | 'loader'
+  | 'inventory';
 
 /** Workspace / feature modules toggled per nursery in the seller console. */
 export type TenantModuleId =

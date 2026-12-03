@@ -786,6 +786,16 @@ function NurseryApp({
           : Promise.resolve([] as VendorBill[])
       ]);
       if (cancelled) return;
+      const showWelcome =
+        source.permissions.canViewOrders ||
+        source.permissions.canViewTrucks ||
+        source.permissions.canViewInventory ||
+        source.permissions.canViewInvoices ||
+        source.permissions.canViewPurchasing;
+      if (!showWelcome) {
+        setWelcomeSeenDay(tenant.id, userId, day);
+        return;
+      }
       setWelcomeRecap(
         buildDayRecap({
           dayKey: day,
@@ -1137,6 +1147,58 @@ function NurseryApp({
           />
         )}
       </InventoryMatchProvider>
+    );
+  }
+
+  const tasksOnly =
+    permissions.canViewTasks &&
+    !permissions.canViewOrders &&
+    !permissions.canViewTrucks &&
+    !permissions.canViewInventory &&
+    !permissions.canViewCustomers &&
+    !permissions.canViewPurchasing &&
+    !permissions.canViewReports &&
+    !permissions.canAskYardAi &&
+    !permissions.canUseRetailPOS;
+
+  if (tasksOnly) {
+    return (
+      <div className="min-h-screen bg-slate-100/90 flex flex-col">
+        <Header
+          orders={[]}
+          nurseryName={tenant.name}
+          userEmail={userEmail}
+          role={memberState.role}
+          member={memberState}
+          onSignOut={onSignOut}
+          onSignOutAll={onSignOutAll}
+          onNotificationSettings={() => setShowPushSettings(true)}
+          onManageTeam={permissions.canManageTeam ? () => setShowTeamManager(true) : undefined}
+          onManagePackages={undefined}
+          onBackToSeller={onBackToSeller}
+        />
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <TasksWorkspace
+            tenant={tenant}
+            member={memberState}
+            userId={userId}
+            permissions={permissions}
+          />
+        </main>
+        {showPushSettings && (
+          <PushNotificationModal
+            tenantId={tenant.id}
+            onClose={() => setShowPushSettings(false)}
+          />
+        )}
+        {whatsNewItems.length > 0 && (
+          <WhatsNewModal
+            items={whatsNewItems}
+            onDismiss={dismissWhatsNew}
+            onOpenTasks={() => undefined}
+          />
+        )}
+      </div>
     );
   }
 

@@ -3,6 +3,7 @@ const extra = {
     owner: 'Dueño',
     admin: 'Administrador',
     supervisor: 'Supervisor',
+    crewLeader: 'Líder de cuadrilla',
     office: 'Oficina',
     sales: 'Ventas',
     loader: 'Cargador',

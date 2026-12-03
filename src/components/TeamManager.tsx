@@ -18,7 +18,6 @@ import {
   memberHasRole,
   rolesLabel
 } from '../lib/permissions';
-import { TENANT_MODULE_DEFS, resolveEnabledModules } from '../lib/modules';
 import { logAuditEvent } from '../lib/audit';
 import { SecurityRequestError, securityResetAuthenticator } from '../lib/securityClient';
 import {
@@ -870,36 +869,6 @@ export function TeamManager({
           )}
 
           {onOpenWeights && <TruckTypesPanel tenantId={tenant.id} />}
-
-          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
-            <p className="text-xs font-bold uppercase text-gray-500 mb-1">{t('teamExtra.workspacePackage')}</p>
-            <p className="text-[11px] text-gray-600 mb-2">
-              Workspaces are enabled by NurseryOS in the seller console.
-              {tenant.modules == null
-                ? ' This nursery is on a legacy plan (all standard modules).'
-                : tenant.modules.length === 0
-                  ? ' This nursery is not activated yet.'
-                  : ''}
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {TENANT_MODULE_DEFS.map((mod) => {
-                const on = resolveEnabledModules(tenant).has(mod.id);
-                return (
-                  <span
-                    key={mod.id}
-                    className={`text-[10px] font-bold px-2 py-1 rounded-lg border ${
-                      on
-                        ? 'bg-ink-50 text-ink-900 border-ink-200'
-                        : 'bg-white text-slate-400 border-slate-200'
-                    }`}
-                  >
-                    {mod.label}
-                    {on ? '' : ' · off'}
-                  </span>
-                );
-              })}
-            </div>
-          </div>
           </>
           )}
 

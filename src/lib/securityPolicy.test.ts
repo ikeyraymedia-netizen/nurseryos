@@ -180,6 +180,17 @@ describe('MFA requirement', () => {
     );
   });
 
+  it('skips MFA when the seller console turned it off for the nursery', () => {
+    assert.equal(
+      accountRequiresMfa({ strict: true, signedIn: true, isOwnerOrAdmin: true, required: false }),
+      false
+    );
+    assert.equal(
+      accountRequiresMfa({ strict: false, signedIn: true, isOwnerOrAdmin: false, required: false }),
+      false
+    );
+  });
+
   it('requires MFA for every signed-in user when the flag is on', () => {
     assert.equal(accountRequiresMfa({ strict: true, signedIn: true, isOwnerOrAdmin: false }), true);
     assert.equal(accountRequiresMfa({ strict: true, signedIn: false, isOwnerOrAdmin: false }), false);

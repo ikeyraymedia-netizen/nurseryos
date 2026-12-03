@@ -18,6 +18,18 @@ export function memberRequiresMfa(member: Pick<TenantMember, 'role' | 'roles'> |
   return !!member;
 }
 
+/** Drop an authenticator app when this nursery's seller-console switch is off. */
+export async function clearMfaWhenNurseryDisabled(user: User): Promise<void> {
+  if (!hasTotpEnrolled(user)) return;
+  const token = await user.getIdToken();
+  const res = await fetch('/api/security/clear-disabled-mfa', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!res.ok) return;
+  await user.reload();
+}
+
 export function hasTotpEnrolled(user: User): boolean {
   return multiFactor(user).enrolledFactors.some(
     (f) => f.factorId === TotpMultiFactorGenerator.FACTOR_ID

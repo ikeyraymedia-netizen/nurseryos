@@ -33,7 +33,8 @@ import {
   listAccessRequests,
   fetchNurseryOwner,
   provisionNursery,
-  resendOwnerPasswordEmail
+  resendOwnerPasswordEmail,
+  setTenantMfaRequirement
 } from '../lib/platformAdmin';
 import { BrandLogo } from './BrandLogo';
 
@@ -67,6 +68,7 @@ export function PlatformDashboard({
   const [saving, setSaving] = useState(false);
   const [savingAddress, setSavingAddress] = useState(false);
   const [savingCalledIn, setSavingCalledIn] = useState(false);
+  const [savingMfa, setSavingMfa] = useState(false);
   const [savingLogo, setSavingLogo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -343,6 +345,31 @@ export function PlatformDashboard({
       setError(err?.message || 'Failed to save modules.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleToggleMfa() {
+    if (!selected) return;
+    const next = selected.mfaRequired === false;
+    setSavingMfa(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await setTenantMfaRequirement(selected.id, next);
+      setTenants((prev) =>
+        prev.map((t) => (t.id === selected.id ? { ...t, mfaRequired: next } : t))
+      );
+      setMessage(
+        next
+          ? 'Authenticator app is required again for this nursery.'
+          : result.cleared > 0
+            ? `Authenticator app is off. Removed it from ${result.cleared} sign-in${result.cleared === 1 ? '' : 's'}.`
+            : 'Authenticator app is off for this nursery. People sign in with their password.'
+      );
+    } catch (err: any) {
+      setError(err?.message || 'Failed to save authenticator setting.');
+    } finally {
+      setSavingMfa(false);
     }
   }
 
@@ -801,6 +828,36 @@ export function PlatformDashboard({
                     );
                   })}
                 </div>
+
+                <button
+                  type="button"
+                  disabled={savingMfa}
+                  aria-pressed={selected.mfaRequired !== false}
+                  onClick={() => void handleToggleMfa()}
+                  className={`w-full text-left rounded-xl border px-3 py-3 flex items-start gap-3 transition-colors disabled:opacity-50 ${
+                    selected.mfaRequired !== false
+                      ? 'border-ink-600/50 bg-ink-950/40'
+                      : 'border-slate-700 bg-slate-950/40 hover:bg-slate-800/40'
+                  }`}
+                >
+                  <span
+                    className={`mt-0.5 h-5 w-5 rounded-md border-2 flex items-center justify-center shrink-0 ${
+                      selected.mfaRequired !== false
+                        ? 'bg-ink-600 border-ink-500 text-white'
+                        : 'border-slate-600'
+                    }`}
+                  >
+                    {selected.mfaRequired !== false && <Check className="h-3.5 w-3.5" />}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-bold text-white">Authenticator app</span>
+                    <span className="block text-[11px] text-slate-400 mt-0.5">
+                      People at this nursery set up an authenticator app before they can work. Turn
+                      this off for a nursery that is not using Melio. Turning it off removes
+                      authenticator apps already on their sign-ins.
+                    </span>
+                  </span>
+                </button>
 
                 <button
                   type="button"

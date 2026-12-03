@@ -5,6 +5,7 @@ import { MfaSetupScreen } from './MfaSetupScreen';
 import {
   hasTotpEnrolled,
   isMfaRequiredError,
+  clearMfaWhenNurseryDisabled,
   memberRequiresMfa,
   mfaResolverFor,
   resolveSignInWithTotp
@@ -174,16 +175,23 @@ export function AuthGate({ children }: AuthGateProps) {
     return row.id;
   }
 
-  async function applySecuritySession(nextUser: User, rotate: boolean): Promise<void> {
+  async function applySecuritySession(
+    nextUser: User,
+    rotate: boolean,
+    mfaRequired = true
+  ): Promise<void> {
     const strict = await securityConfig();
     setSecurityStrict(strict);
+    if (!mfaRequired) {
+      await clearMfaWhenNurseryDisabled(nextUser).catch(() => undefined);
+    }
     if (!strict) {
       setStepUp(false);
       setSecurityBlocked(false);
       return;
     }
     await securityOpenSession(rotate);
-    if (!hasTotpEnrolled(nextUser)) {
+    if (!mfaRequired || !hasTotpEnrolled(nextUser)) {
       setStepUp(false);
       setSecurityBlocked(false);
       return;
@@ -292,7 +300,7 @@ export function AuthGate({ children }: AuthGateProps) {
     setMember(nextMember);
     bindTenantContexts(resolvedTenant.id);
     try {
-      await applySecuritySession(nextUser, rotate);
+      await applySecuritySession(nextUser, rotate, resolvedTenant.mfaRequired !== false);
     } catch (err) {
       setBootError(err instanceof Error ? err.message : 'Sign in again.');
       setSecurityBlocked(true);
@@ -636,7 +644,8 @@ export function AuthGate({ children }: AuthGateProps) {
         accountRequiresMfa({
           strict: securityStrict,
           signedIn: true,
-          isOwnerOrAdmin: memberRequiresMfa(session.member)
+          isOwnerOrAdmin: memberRequiresMfa(session.member),
+          required: session.tenant?.mfaRequired !== false
         }) &&
         !hasTotpEnrolled(session.user) ? (
         <MfaSetupScreen

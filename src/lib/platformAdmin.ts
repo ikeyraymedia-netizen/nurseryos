@@ -95,6 +95,20 @@ export async function provisionNursery(input: {
   };
 }
 
+export async function setTenantMfaRequirement(
+  tenantId: string,
+  required: boolean
+): Promise<{ cleared: number }> {
+  const res = await fetch('/api/platform/mfa', {
+    method: 'POST',
+    headers: await authHeaders(),
+    body: JSON.stringify({ tenantId, required })
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  const data = (await res.json()) as { cleared?: number };
+  return { cleared: Number(data.cleared) || 0 };
+}
+
 export async function deleteNursery(input: {
   tenantId: string;
   confirmName: string;

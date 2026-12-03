@@ -54,6 +54,11 @@ export interface Tenant {
    * Off unless explicitly enabled for this nursery.
    */
   calledInEnabled?: boolean;
+  /**
+   * Seller console. Authenticator app required before this nursery can sign in.
+   * Omit or true keeps MFA on. False turns it off for this nursery.
+   */
+  mfaRequired?: boolean;
   /** Include qty on the public availability page/API. Default true. */
   publicAvailabilityShowQty?: boolean;
   /** Include photos on the public availability page/API. Default true. */

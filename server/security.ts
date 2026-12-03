@@ -703,6 +703,32 @@ export function registerSecurityRoutes(app: Express): void {
     }
   });
 
+  app.post('/api/security/clear-disabled-mfa', async (req, res) => {
+    try {
+      const decoded = await bearerToken(req, false);
+      const profile = await getAdminDb().doc(`users/${decoded.uid}`).get();
+      const tenantId = String(profile.data()?.activeTenantId || '');
+      if (!tenantId) {
+        res.json({ ok: true, cleared: false });
+        return;
+      }
+      const tenant = await getAdminDb().doc(`tenants/${tenantId}`).get();
+      if (tenant.get('mfaRequired') !== false) {
+        res.json({ ok: true, cleared: false });
+        return;
+      }
+      const user = await admin.auth().getUser(decoded.uid);
+      if ((user.multiFactor?.enrolledFactors?.length || 0) === 0) {
+        res.json({ ok: true, cleared: false });
+        return;
+      }
+      await admin.auth().updateUser(decoded.uid, { multiFactor: { enrolledFactors: null } });
+      res.json({ ok: true, cleared: true });
+    } catch (err) {
+      sendErr(res, err);
+    }
+  });
+
   app.post('/api/security/confirm-signup-email', async (req, res) => {
     try {
       const decoded = await bearerToken(req, false);

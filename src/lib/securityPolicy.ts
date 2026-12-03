@@ -176,14 +176,17 @@ export function sessionFreshness(input: {
   return 'ok';
 }
 
-/** Every signed-in person must use an authenticator app. Role does not waive it. */
+/** Every signed-in person must use an authenticator app unless the seller console turned it off for their nursery. */
 export function accountRequiresMfa(input: {
   strict: boolean;
   signedIn: boolean;
   isOwnerOrAdmin: boolean;
+  /** False only when this nursery's seller-console MFA toggle is off. */
+  required?: boolean;
 }): boolean {
   void input.strict;
   void input.isOwnerOrAdmin;
+  if (input.required === false) return false;
   return input.signedIn;
 }
 

@@ -726,6 +726,44 @@ export function registerPlatformRoutes(app: Express) {
     });
   });
 
+  app.post('/api/platform/mfa', (req, res) => {
+    withPlatformAdmin(req, res, async () => {
+      const tenantId = String(req.body?.tenantId || '').trim();
+      const required = req.body?.required !== false;
+      if (!tenantId || tenantId.length > 120) {
+        res.status(400).json({ error: 'Missing nursery id.' });
+        return;
+      }
+      const db = getAdminDb();
+      const tenantRef = db.doc(`tenants/${tenantId}`);
+      const tenantSnap = await tenantRef.get();
+      if (!tenantSnap.exists) {
+        res.status(404).json({ error: 'Nursery not found.' });
+        return;
+      }
+      await tenantRef.set({ mfaRequired: required }, { merge: true });
+      let cleared = 0;
+      if (!required) {
+        const members = await db.collection(`tenants/${tenantId}/members`).get();
+        for (const member of members.docs) {
+          try {
+            const user = await admin.auth().getUser(member.id);
+            if ((user.multiFactor?.enrolledFactors?.length || 0) === 0) continue;
+            await admin.auth().updateUser(member.id, {
+              multiFactor: { enrolledFactors: null }
+            });
+            cleared += 1;
+          } catch (err) {
+            const code = (err as { code?: string }).code || '';
+            if (code === 'auth/user-not-found') continue;
+            throw err;
+          }
+        }
+      }
+      res.json({ ok: true, required, cleared });
+    });
+  });
+
   app.post('/api/platform/delete-nursery', (req, res) => {
     withPlatformAdmin(req, res, async () => {
       const tenantId = String(req.body?.tenantId || '').trim();

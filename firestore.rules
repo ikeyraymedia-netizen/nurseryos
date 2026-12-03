@@ -193,6 +193,7 @@ service cloud.firestore {
               ? !('modules' in request.resource.data)
               : request.resource.data.modules == resource.data.modules
           )
+          && request.resource.data.get('mfaRequired', true) == resource.data.get('mfaRequired', true)
         )
         || (
           isAdminOrOwner(tenantId)

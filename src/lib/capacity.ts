@@ -22,8 +22,31 @@ function normalizeTruckType(truckType: string): string {
     .replace(/\s+/g, ' ');
 }
 
-export function getTruckWeightCapacity(truckType?: string): number {
+export function capacitiesByTruckType(
+  types: Array<{ name: string; capacityLbs: number }>
+): Record<string, number> {
+  const map: Record<string, number> = {};
+  for (const type of types) {
+    const key = normalizeTruckType(type.name).toLowerCase();
+    if (key && type.capacityLbs > 0) map[key] = type.capacityLbs;
+  }
+  return map;
+}
+
+function nurseryCapacity(truckType: string, nurseryCapacities?: Record<string, number>): number {
+  if (!nurseryCapacities) return 0;
+  const value = nurseryCapacities[normalizeTruckType(truckType).toLowerCase()];
+  return typeof value === 'number' && value > 0 ? value : 0;
+}
+
+export function getTruckWeightCapacity(
+  truckType?: string,
+  nurseryCapacities?: Record<string, number>
+): number {
   if (!truckType) return 0;
+
+  const fromNursery = nurseryCapacity(truckType, nurseryCapacities);
+  if (fromNursery > 0) return fromNursery;
 
   const normalized = normalizeTruckType(truckType);
   if (TRUCK_CAPACITIES_LBS[normalized]) {
@@ -57,32 +80,45 @@ export function getTruckWeightCapacity(truckType?: string): number {
   return 0;
 }
 
-export function calculateWeightPercentage(weightLbs: number, truckType?: string): number {
-  const capacity = getTruckWeightCapacity(truckType);
+export function calculateWeightPercentage(
+  weightLbs: number,
+  truckType?: string,
+  nurseryCapacities?: Record<string, number>
+): number {
+  const capacity = getTruckWeightCapacity(truckType, nurseryCapacities);
   if (!capacity || capacity <= 0) return 0;
   return Math.round((weightLbs / capacity) * 100);
 }
 
-export function isTruckOverweight(weightLbs: number, truckType?: string): boolean {
-  const capacity = getTruckWeightCapacity(truckType);
+export function isTruckOverweight(
+  weightLbs: number,
+  truckType?: string,
+  nurseryCapacities?: Record<string, number>
+): boolean {
+  const capacity = getTruckWeightCapacity(truckType, nurseryCapacities);
   return capacity > 0 && weightLbs > capacity;
 }
 
 /** ok < 90%, warn 90–100%, critical > 100% */
 export function getCapacitySeverity(
   weightLbs: number,
-  truckType?: string
+  truckType?: string,
+  nurseryCapacities?: Record<string, number>
 ): 'none' | 'ok' | 'warn' | 'critical' {
-  const capacity = getTruckWeightCapacity(truckType);
+  const capacity = getTruckWeightCapacity(truckType, nurseryCapacities);
   if (!capacity) return 'none';
-  const pct = calculateWeightPercentage(weightLbs, truckType);
+  const pct = calculateWeightPercentage(weightLbs, truckType, nurseryCapacities);
   if (pct > 100) return 'critical';
   if (pct >= 90) return 'warn';
   return 'ok';
 }
 
-export function formatWeightPercentage(weightLbs: number, truckType?: string): string {
-  const pct = calculateWeightPercentage(weightLbs, truckType);
+export function formatWeightPercentage(
+  weightLbs: number,
+  truckType?: string,
+  nurseryCapacities?: Record<string, number>
+): string {
+  const pct = calculateWeightPercentage(weightLbs, truckType, nurseryCapacities);
   if (pct <= 0) return '';
   return `~${pct}% of trailer`;
 }

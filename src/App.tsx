@@ -1334,6 +1334,7 @@ function NurseryApp({
               selectedTruckId={selectedTruckId}
               canDelete={permissions.canDeleteTrucks}
               canCreate={permissions.canBuildTrucks}
+              tenantId={tenant.id}
               onStartBuild={startBuildTruck}
               onSelectTruck={(id) => {
                 if (!leaveTruckBuilderIfNeeded()) return;

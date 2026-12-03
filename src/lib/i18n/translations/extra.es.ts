@@ -2156,6 +2156,22 @@ const extra = {
     containerWeightsHint:
       'Libras por tamaño de maceta para estimar el peso del camión. Casi no hace falta cambiarlas.',
     editWeights: 'Editar pesos',
+    truckTypes: 'Tipos de camión',
+    truckTypesHint:
+      'Estos remolques aparecen al armar un camión. Escriba el nombre y cuántas libras puede cargar. Cada vivero guarda su propia lista.',
+    truckTypesStarting: 'Esta es la lista inicial. Agregue, quite o cambie un peso para guardarla en este vivero.',
+    truckTypePlaceholder: "ej. 53' Semi",
+    truckTypeWeight: 'Peso (lb)',
+    truckTypeWeightPlaceholder: '45000',
+    truckTypeWeightRequired: 'Ingrese cuánto peso puede cargar este camión.',
+    truckTypeWeightInvalid: 'Ingrese el peso en libras.',
+    truckTypeAdd: 'Agregar',
+    truckTypeRemove: 'Quitar',
+    truckTypeRequired: 'Ingrese un tipo de camión.',
+    truckTypeDuplicate: 'Ese tipo de camión ya está en la lista.',
+    truckTypeDirectShip: 'El envío directo se elige en el camión, no en esta lista.',
+    truckTypeKeepOne: 'Conserve al menos un tipo de camión.',
+    truckTypeSaveFailed: 'No se pudieron guardar los tipos de camión.',
     pushNotifications: 'Notificaciones push',
     pushNotificationsHint:
       'Reciba alertas cuando se agreguen plantas a pedidos, los camiones empiecen o terminen de cargar, se paguen facturas y más. En iPhone, agregue NurseryOS a la pantalla de inicio primero.',

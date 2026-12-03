@@ -3,13 +3,14 @@ import { Truck, CustomerOrder } from '../types';
 import { addTruck, updateTruck } from '../lib/db';
 import { notifyPushEvent } from '../lib/pushNotifications';
 import { X, Check, Save, Truck as TruckIcon, HelpCircle, ChevronUp, ChevronDown } from 'lucide-react';
-import { getTruckWeightCapacity, calculateWeightPercentage } from '../lib/capacity';
+import { capacitiesByTruckType, getTruckWeightCapacity, calculateWeightPercentage } from '../lib/capacity';
 import { toDateKey } from '../lib/dates';
 import { dropNumber, loadNumber } from '../lib/loadSequence';
 import { useSalesRepOptions } from '../lib/salesReps';
 import { useT } from '../lib/i18n';
 import { orderRefLabel } from '../lib/orderLabels';
 import { DIRECT_SHIP_TRUCK_TYPE, isDirectShipTruck, ordersSelectableForTruck } from '../lib/directShipTruck';
+import { DEFAULT_TRUCK_TYPES, subscribeToTruckTypes, type TruckTypeEntry } from '../lib/truckTypes';
 
 interface TruckBuilderProps {
   truckToEdit?: Truck | null;
@@ -36,6 +37,7 @@ export const TruckBuilder: React.FC<TruckBuilderProps> = ({
   const [name, setName] = useState('');
   const [carrier, setCarrier] = useState('');
   const [truckType, setTruckType] = useState('');
+  const [truckTypeOptions, setTruckTypeOptions] = useState<TruckTypeEntry[]>(DEFAULT_TRUCK_TYPES);
   const [notes, setNotes] = useState('');
   const [loadingDate, setLoadingDate] = useState(() => toDateKey(new Date()));
   const [owner, setOwner] = useState('');
@@ -70,6 +72,17 @@ export const TruckBuilder: React.FC<TruckBuilderProps> = ({
     }
     setError(null);
   }, [truckToEdit]);
+
+  useEffect(() => {
+    if (!tenantId) return;
+    return subscribeToTruckTypes(tenantId, (list) => setTruckTypeOptions(list.types));
+  }, [tenantId]);
+
+  const typeChoices = truckTypeOptions.some(
+    (option) => option.name.toLowerCase() === truckType.toLowerCase()
+  ) || !truckType
+    ? truckTypeOptions
+    : [{ name: truckType, capacityLbs: getTruckWeightCapacity(truckType) }, ...truckTypeOptions];
 
   const directShipTruck = allowDirectShip && directShip;
   const selectableOrders = ordersSelectableForTruck(
@@ -179,7 +192,10 @@ export const TruckBuilder: React.FC<TruckBuilderProps> = ({
     .filter((o) => selectedOrderIds.includes(o.id))
     .reduce((sum, o) => sum + o.items.reduce((itemSum, item) => itemSum + item.quantity, 0), 0);
 
-  const capacityLimitLbs = getTruckWeightCapacity(truckType);
+  const capacityLimitLbs = getTruckWeightCapacity(
+    truckType,
+    capacitiesByTruckType(typeChoices)
+  );
   const limitPercentage =
     capacityLimitLbs > 0
       ? Math.min(Math.round((totalWeightSelected / capacityLimitLbs) * 100), 100)
@@ -323,19 +339,11 @@ export const TruckBuilder: React.FC<TruckBuilderProps> = ({
                 required
               >
                 <option value="">{t('truckBuilder.selectType')}</option>
-                <option value="28' Gooseneck">28' Gooseneck</option>
-                <option value="30' Gooseneck">30' Gooseneck</option>
-                <option value="32' Gooseneck">32' Gooseneck</option>
-                <option value="36' Gooseneck">36' Gooseneck</option>
-                <option value="40' Gooseneck">40' Gooseneck</option>
-                <option value="24' Bumper Pull">24' Bumper Pull</option>
-                <option value="Hotshot">Hotshot</option>
-                <option value="26' Box">26' Box</option>
-                <option value="26' Refer">26' Refer</option>
-                <option value="53' Semi">53' Semi</option>
-                <option value="53' Refer">53' Refer</option>
-                <option value="Semi Flatbed">Semi Flatbed</option>
-                <option value="Flatbed Gooseneck">Flatbed Gooseneck</option>
+                {typeChoices.map((option) => (
+                  <option key={option.name} value={option.name}>
+                    {option.name}
+                  </option>
+                ))}
               </select>
             </div>
           </div>

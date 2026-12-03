@@ -48,6 +48,7 @@ import {
 import { tenantHasModule } from '../lib/modules';
 import { AppLocale, useRoleLabel, useT } from '../lib/i18n';
 import { PushNotificationPanel } from './PushNotificationPanel';
+import { TruckTypesPanel } from './TruckTypesPanel';
 
 interface TeamManagerProps {
   tenant: Tenant;
@@ -867,6 +868,8 @@ export function TeamManager({
               </button>
             </div>
           )}
+
+          {onOpenWeights && <TruckTypesPanel tenantId={tenant.id} />}
 
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
             <p className="text-xs font-bold uppercase text-gray-500 mb-1">{t('teamExtra.workspacePackage')}</p>

@@ -255,6 +255,11 @@ service cloud.firestore {
         allow write: if canWriteOps(tenantId);
       }
 
+      match /truckTypes/{docId} {
+        allow read: if canReadReportsData(tenantId) || isField(tenantId);
+        allow write: if canWriteOps(tenantId);
+      }
+
       match /inventory/{docId} {
         allow read: if isAdminOrOwner(tenantId) || isField(tenantId) || isLoader(tenantId) || isSupervisor(tenantId) || isSales(tenantId);
         allow create, delete: if isAdminOrOwner(tenantId) || isField(tenantId) || isSupervisor(tenantId);

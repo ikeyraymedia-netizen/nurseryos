@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { CustomerOrder, Truck } from '../types';
 import { deleteTruck } from '../lib/db';
-import { getTruckWeightCapacity, calculateWeightPercentage, getCapacitySeverity } from '../lib/capacity';
+import { capacitiesByTruckType, getTruckWeightCapacity, calculateWeightPercentage, getCapacitySeverity } from '../lib/capacity';
 import {
   addDaysToDateKey,
   formatDayChipLabel,
@@ -26,6 +26,7 @@ import {
 import { useT } from '../lib/i18n';
 import { isDirectShipBoardTruckId } from '../lib/orderVisibility';
 import { DIRECT_SHIP_TRUCK_TYPE, isDirectShipTruck } from '../lib/directShipTruck';
+import { DEFAULT_TRUCK_TYPES, subscribeToTruckTypes, type TruckTypeEntry } from '../lib/truckTypes';
 
 interface TrucksListProps {
   trucks: Truck[];
@@ -33,6 +34,7 @@ interface TrucksListProps {
   selectedTruckId: string | null;
   canDelete?: boolean;
   canCreate?: boolean;
+  tenantId?: string;
   onStartBuild: () => void;
   onSelectTruck: (truckId: string | null) => void;
 }
@@ -45,6 +47,7 @@ export const TrucksList: React.FC<TrucksListProps> = ({
   selectedTruckId,
   canDelete = true,
   canCreate = true,
+  tenantId,
   onStartBuild,
   onSelectTruck
 }) => {
@@ -59,9 +62,16 @@ export const TrucksList: React.FC<TrucksListProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'loading' | 'completed'>('all');
   const [deletingTruckId, setDeletingTruckId] = useState<string | null>(null);
+  const [truckTypes, setTruckTypes] = useState<TruckTypeEntry[]>(DEFAULT_TRUCK_TYPES);
   const lastFocusedTruckId = useRef<string | null>(null);
 
   const weekDays = useMemo(() => weekDateKeysFromSunday(weekStart), [weekStart]);
+  const capacityByType = useMemo(() => capacitiesByTruckType(truckTypes), [truckTypes]);
+
+  useEffect(() => {
+    if (!tenantId) return;
+    return subscribeToTruckTypes(tenantId, (list) => setTruckTypes(list.types));
+  }, [tenantId]);
 
   const trucksByLoadingDate = useMemo(() => {
     const map: Record<string, Truck[]> = {};
@@ -132,8 +142,8 @@ export const TrucksList: React.FC<TrucksListProps> = ({
     });
 
     const percentage = totalQty > 0 ? Math.round((loadedQty / totalQty) * 100) : 0;
-    const capacity = getTruckWeightCapacity(truck.truckType);
-    const overallWeightPercentage = calculateWeightPercentage(totalWeight, truck.truckType);
+    const capacity = getTruckWeightCapacity(truck.truckType, capacityByType);
+    const overallWeightPercentage = calculateWeightPercentage(totalWeight, truck.truckType, capacityByType);
 
     let status: 'pending' | 'loading' | 'completed' = 'pending';
     if (loadedQty > 0) {
@@ -527,7 +537,7 @@ export const TrucksList: React.FC<TrucksListProps> = ({
                   overallWeightPercentage,
                   status
                 } = getTruckStats(truck);
-                const weightSeverity = getCapacitySeverity(totalWeight, truck.truckType);
+                const weightSeverity = getCapacitySeverity(totalWeight, truck.truckType, capacityByType);
                 const isOver = weightSeverity === 'critical';
 
                 return (

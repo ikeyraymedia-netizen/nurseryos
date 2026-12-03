@@ -13,8 +13,9 @@ import {
   addCustomerOrder,
   updateTruck
 } from '../lib/db';
-import { getTruckWeightCapacity, calculateWeightPercentage, getCapacitySeverity } from '../lib/capacity';
+import { capacitiesByTruckType, getTruckWeightCapacity, calculateWeightPercentage, getCapacitySeverity } from '../lib/capacity';
 import { orderRefLabel } from '../lib/orderLabels';
+import { DEFAULT_TRUCK_TYPES, subscribeToTruckTypes, type TruckTypeEntry } from '../lib/truckTypes';
 import { notifyPushEvent } from '../lib/pushNotifications';
 import { 
   Truck as TruckIcon, 
@@ -122,6 +123,7 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
   const t = useT();
   const dp = usePlantDisplay();
   const directShipTruck = isDirectShipTruck(truck);
+  const [truckTypes, setTruckTypes] = useState<TruckTypeEntry[]>(DEFAULT_TRUCK_TYPES);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [updatingItemId, setUpdatingItemId] = useState<string | null>(null);
   const [isBOLOpen, setIsBOLOpen] = useState(false);
@@ -139,6 +141,10 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
   const [inventoryPlants, setInventoryPlants] = useState<InventoryPlant[]>([]);
 
   useEffect(() => subscribeToInventory(setInventoryPlants), []);
+  useEffect(() => {
+    if (!tenantId) return;
+    return subscribeToTruckTypes(tenantId, (list) => setTruckTypes(list.types));
+  }, [tenantId]);
 
   const dayTrucks = trucksLoadingOnDate(trucks.length > 0 ? trucks : [truck], truck.loadingDate);
   const dayTruckCount = dayTrucks.length > 0 ? dayTrucks.length : 1;
@@ -383,9 +389,10 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
   })();
 
   // Truck weight limits calculations
-  const capacity = getTruckWeightCapacity(truck.truckType);
-  const overallWeightPercentage = calculateWeightPercentage(totalWeight, truck.truckType);
-  const weightSeverity = getCapacitySeverity(totalWeight, truck.truckType);
+  const capacityByType = capacitiesByTruckType(truckTypes);
+  const capacity = getTruckWeightCapacity(truck.truckType, capacityByType);
+  const overallWeightPercentage = calculateWeightPercentage(totalWeight, truck.truckType, capacityByType);
+  const weightSeverity = getCapacitySeverity(totalWeight, truck.truckType, capacityByType);
   const isOverweight = weightSeverity === 'critical';
 
   // Handlers for adjusting plant loading increments inside an individual order
@@ -1326,7 +1333,7 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
                     : n === 3
                       ? t('truckBuilder.third')
                       : t('truckBuilder.nth', { n });
-              const orderTrailerPct = calculateWeightPercentage(order.totalWeightLbs, truck.truckType);
+              const orderTrailerPct = calculateWeightPercentage(order.totalWeightLbs, truck.truckType, capacityByType);
 
               return (
                 <div

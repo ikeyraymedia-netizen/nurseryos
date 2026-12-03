@@ -2137,6 +2137,22 @@ const extra = {
     containerWeightsHint:
       'Default pounds per pot size used for truck load estimates. Rarely needs changing.',
     editWeights: 'Edit weights',
+    truckTypes: 'Truck types',
+    truckTypesHint:
+      'These trailers show up when you build a truck. Enter the name and how many pounds it can hold. Each nursery keeps its own list.',
+    truckTypesStarting: 'This is the starting list. Add, remove, or change a weight to save it for this nursery.',
+    truckTypePlaceholder: "e.g. 53' Semi",
+    truckTypeWeight: 'Weight (lb)',
+    truckTypeWeightPlaceholder: '45000',
+    truckTypeWeightRequired: 'Enter how much weight this truck can hold.',
+    truckTypeWeightInvalid: 'Enter the weight in pounds.',
+    truckTypeAdd: 'Add',
+    truckTypeRemove: 'Remove',
+    truckTypeRequired: 'Enter a truck type.',
+    truckTypeDuplicate: 'That truck type is already on the list.',
+    truckTypeDirectShip: 'Direct ship is chosen on the truck, not in this list.',
+    truckTypeKeepOne: 'Keep at least one truck type.',
+    truckTypeSaveFailed: 'Could not save truck types.',
     pushNotifications: 'Push notifications',
     pushNotificationsHint:
       'Get alerts when plants are added to orders, trucks start or finish loading, invoices are paid, and more. On iPhone, add NurseryOS to your Home Screen first.',

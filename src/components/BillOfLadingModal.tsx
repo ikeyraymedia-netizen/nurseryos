@@ -50,10 +50,18 @@ interface BillOfLadingModalProps {
   onUpdateOrder?: (order: CustomerOrder) => Promise<void>;
 }
 
-function defaultShipperAddress(nurseryName: string, nurseryAddress: string, fallback: string) {
-  return nurseryAddress
-    ? `${nurseryName}\n${nurseryAddress}`
-    : `${nurseryName}\n${fallback}`;
+function defaultShipperAddress(nurseryAddress: string, fallback: string) {
+  return nurseryAddress.trim() || fallback;
+}
+
+/** Saved addresses used to start with the nursery name, which repeated the title. */
+function addressWithoutShipperName(address: string, shipperName: string): string {
+  const name = shipperName.trim().toLowerCase();
+  const lines = address.replace(/\r\n/g, '\n').split('\n');
+  while (name && lines.length > 0 && lines[0].trim().toLowerCase() === name) {
+    lines.shift();
+  }
+  return lines.join('\n').trim();
 }
 
 export const BillOfLadingModal: React.FC<BillOfLadingModalProps> = ({
@@ -89,9 +97,13 @@ export const BillOfLadingModal: React.FC<BillOfLadingModalProps> = ({
   const [blankBol, setBlankBol] = useState(false);
 
   // State for customizable document fields
-  const [shipperAddress, setShipperAddress] = useState(
-    defaultShipperAddress(nurseryName, nurseryAddress, t('bol.defaultShipperSuffix'))
+  const [shipperAddress, setShipperAddress] = useState(() =>
+    addressWithoutShipperName(
+      defaultShipperAddress(nurseryAddress, t('bol.defaultShipperSuffix')),
+      shipperName
+    )
   );
+  const printedShipperAddress = addressWithoutShipperName(shipperAddress, shipperName);
   const [shipDate, setShipDate] = useState(
     truck?.loadingDate || new Date().toISOString().split('T')[0]
   );
@@ -238,8 +250,11 @@ export const BillOfLadingModal: React.FC<BillOfLadingModalProps> = ({
     setBlindBol(Boolean(draft?.blindBol));
     setBlankBol(Boolean(draft?.blankBol));
     setShipperAddress(
-      draft?.shipperAddress?.trim() ||
-        defaultShipperAddress(nurseryName, nurseryAddress, t('bol.defaultShipperSuffix'))
+      addressWithoutShipperName(
+        draft?.shipperAddress?.trim() ||
+          defaultShipperAddress(nurseryAddress, t('bol.defaultShipperSuffix')),
+        shipperName
+      )
     );
     setShipDate(
       draft?.shipDate || truck.loadingDate || new Date().toISOString().split('T')[0]
@@ -709,7 +724,7 @@ export const BillOfLadingModal: React.FC<BillOfLadingModalProps> = ({
       y = infoTop + 90;
 
       drawSectionTitle(t('bol.pdfShipper'));
-      writeWrapped(`${nurseryName}\n${shipperAddress}`, margin + 4, pageWidth - margin * 2 - 8, 10, false, 13);
+      writeWrapped(printedShipperAddress || shipperName, margin + 4, pageWidth - margin * 2 - 8, 10, false, 13);
       y += 2;
 
       drawSectionTitle(
@@ -1297,7 +1312,7 @@ export const BillOfLadingModal: React.FC<BillOfLadingModalProps> = ({
                       {t('bol.wholesaleTagline')}
                     </p>
                     <p className="text-[11px] text-gray-600 mt-3 whitespace-pre-line font-mono font-bold leading-relaxed text-ink-900/90">
-                      {shipperAddress}
+                      {printedShipperAddress}
                     </p>
                   </div>
                 </div>
@@ -1345,12 +1360,11 @@ export const BillOfLadingModal: React.FC<BillOfLadingModalProps> = ({
                     {t('bol.shipperOrigin')}
                   </h3>
                   <div className="text-[11px] text-gray-800 font-medium leading-relaxed">
-                    <p className="font-black text-xs text-gray-950">{shipperName.toUpperCase()}</p>
-                    <p className="mt-1 font-semibold">{t('bol.nurseryLoading')}</p>
+                    <p className="font-semibold">{t('bol.nurseryLoading')}</p>
                     <p className="mt-2 text-gray-400 font-mono text-[10px] uppercase font-bold tracking-wider">
                       {t('bol.mailingPickup')}
                     </p>
-                    <p className="font-mono whitespace-pre-wrap mt-0.5 text-gray-700 leading-normal">{shipperAddress}</p>
+                    <p className="font-mono whitespace-pre-wrap mt-0.5 text-gray-700 leading-normal">{printedShipperAddress}</p>
                     {bayouShipperPhone && <p className="mt-2">{t('bol.phone')}</p>}
                     <p>{t('bol.logisticsContact')}</p>
                   </div>

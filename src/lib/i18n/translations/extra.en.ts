@@ -462,7 +462,8 @@ const extra = {
       'Permission denied. Publish the latest firestore.rules in Firebase Console (Rules tab on your AI Studio database), then hard refresh and try again.',
     addFailed: 'Failed to add customer.',
     updateFailed: 'Failed to update customer.',
-    csvFormatError: 'CSV needs a name header (optional: email, phone, notes).',
+    csvFormatError: 'CSV needs a name header (optional: email, phone, ship to, pay to).',
+    notesPlaceholder: 'Optional note. Addresses belong in Ship To and Bill To.',
     noNewImported: 'No new customers imported (names already in your list were skipped).',
     importedCustomers: 'Imported {{n}} new customer(s) (existing names were skipped).',
     importedCustomersWithAddresses:

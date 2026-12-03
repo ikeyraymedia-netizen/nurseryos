@@ -466,7 +466,8 @@ const extra = {
       'Permiso denegado. Publique las firestore.rules más recientes en Firebase Console (pestaña Rules en su base de datos AI Studio), luego actualice la página e intente de nuevo.',
     addFailed: 'No se pudo agregar el cliente.',
     updateFailed: 'No se pudo actualizar el cliente.',
-    csvFormatError: 'El CSV necesita un encabezado de nombre (opcional: correo, teléfono, notas).',
+    csvFormatError: 'El CSV necesita un encabezado de nombre (opcional: correo, teléfono, enviar a, pagar a).',
+    notesPlaceholder: 'Nota opcional. Las direcciones van en Enviar a y Facturar a.',
     noNewImported: 'No se importaron clientes nuevos (se omitieron nombres ya en su lista).',
     importedCustomers: 'Importados {{n}} cliente(s) nuevo(s) (se omitieron nombres existentes).',
     importedCustomersWithAddresses:

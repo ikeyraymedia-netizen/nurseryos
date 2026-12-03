@@ -62,9 +62,12 @@ function normalizeCustomerName(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+const PAY_OR_BILL = String.raw`(?:bill(?:ing)?|pay)(?:\s*[-–]?\s*to)?`;
+const SHIP_LABEL = String.raw`ship(?:ping)?(?:\s*[-–]?\s*to)?`;
+
 /**
- * QuickBooks / contact-list exports often put both addresses in one cell:
- * "Bill: 123 Main St City ST 00000 | Ship: 456 Oak Ave City ST 00000"
+ * Contact-list exports often put both addresses in one cell:
+ * "Bill: 123 Main St | Ship: 456 Oak Ave" or "Pay to: … | Ship to: …"
  */
 export function splitCombinedBillShipAddress(
   raw: string
@@ -73,12 +76,14 @@ export function splitCombinedBillShipAddress(
   if (!text) return null;
 
   const labeled =
-    /^\s*bill(?:ing)?(?:\s*[-–]?\s*to)?\s*:\s*(.+?)\s*(?:\||\s{2,}|\s+-\s+)\s*ship(?:ping)?(?:\s*[-–]?\s*to)?\s*:\s*(.+)\s*$/i.exec(
-      text
-    ) ||
-    /^\s*bill(?:ing)?(?:\s*[-–]?\s*to)?\s*:\s*(.+?)\s+ship(?:ping)?(?:\s*[-–]?\s*to)?\s*:\s*(.+)\s*$/i.exec(
-      text
-    );
+    new RegExp(
+      String.raw`^\s*${PAY_OR_BILL}\s*:\s*(.+?)\s*(?:\||\s{2,}|\s+-\s+|\n+)\s*${SHIP_LABEL}\s*:\s*(.+)\s*$`,
+      'i'
+    ).exec(text) ||
+    new RegExp(
+      String.raw`^\s*${PAY_OR_BILL}\s*:\s*(.+?)\s+${SHIP_LABEL}\s*:\s*(.+)\s*$`,
+      'i'
+    ).exec(text);
 
   if (!labeled) return null;
 
@@ -91,10 +96,49 @@ export function splitCombinedBillShipAddress(
   };
 }
 
+/** A note that is only a Bill/Pay and Ship address, not something the nursery typed. */
+export function addressFromCustomerNote(raw: string): {
+  isAddressNote: boolean;
+  billingAddress?: string;
+  shippingAddress?: string;
+} {
+  const text = String(raw || '').trim();
+  if (!text) return { isAddressNote: false };
+  const split = splitCombinedBillShipAddress(text);
+  if (split) {
+    return {
+      isAddressNote: true,
+      billingAddress: split.billingAddress || undefined,
+      shippingAddress: split.shippingAddress || undefined
+    };
+  }
+  const onlyBill = new RegExp(String.raw`^\s*${PAY_OR_BILL}\s*:\s*(.*)\s*$`, 'i').exec(text);
+  if (onlyBill) {
+    const billingAddress = onlyBill[1].trim().replace(/\s+/g, ' ');
+    return { isAddressNote: true, billingAddress: billingAddress || undefined };
+  }
+  const onlyShip = new RegExp(String.raw`^\s*${SHIP_LABEL}\s*:\s*(.*)\s*$`, 'i').exec(text);
+  if (onlyShip) {
+    const shippingAddress = onlyShip[1].trim().replace(/\s+/g, ' ');
+    return { isAddressNote: true, shippingAddress: shippingAddress || undefined };
+  }
+  if (
+    new RegExp(
+      String.raw`^\s*${PAY_OR_BILL}\s*:\s*.*(?:\||\n)\s*${SHIP_LABEL}\s*:\s*.*$`,
+      'i'
+    ).test(text)
+  ) {
+    return { isAddressNote: true };
+  }
+  return { isAddressNote: false };
+}
+
 function resolveImportedAddresses(input: {
   billCell?: string;
   shipCell?: string;
   addressCell?: string;
+  hasBillColumn?: boolean;
+  hasShipColumn?: boolean;
 }): { billingAddress?: string; shippingAddress?: string } {
   const billCell = (input.billCell || '').trim();
   const shipCell = (input.shipCell || '').trim();
@@ -120,14 +164,28 @@ function resolveImportedAddresses(input: {
 
   if (!fromAddress && addressCell) {
     if (!billingAddress) billingAddress = addressCell;
-    if (!shippingAddress) shippingAddress = addressCell;
+    if (!shippingAddress && !input.hasShipColumn) shippingAddress = addressCell;
   }
 
-  // Same plain value in both bill + ship columns
-  if (!shippingAddress && billingAddress && !fromBill && !fromShip && !fromAddress) {
+  // One unlabeled address can fill both. A blank Ship To or Pay To stays blank.
+  if (
+    !input.hasShipColumn &&
+    !shippingAddress &&
+    billingAddress &&
+    !fromBill &&
+    !fromShip &&
+    !fromAddress
+  ) {
     shippingAddress = billingAddress;
   }
-  if (!billingAddress && shippingAddress && !fromBill && !fromShip && !fromAddress) {
+  if (
+    !input.hasBillColumn &&
+    !billingAddress &&
+    shippingAddress &&
+    !fromBill &&
+    !fromShip &&
+    !fromAddress
+  ) {
     billingAddress = shippingAddress;
   }
 
@@ -167,10 +225,21 @@ export async function repairCombinedCustomerAddresses(): Promise<number> {
     const data = docSnap.data() as Customer;
     const beforeBill = data.billingAddress || '';
     const beforeShip = data.shippingAddress || data.receiverAddress || '';
+    const beforeNotes = data.notes || '';
     const next = withSplitCustomerAddresses({ ...data, id: docSnap.id });
+    const fromNote = addressFromCustomerNote(beforeNotes);
+    if (fromNote.isAddressNote) {
+      if (!next.billingAddress && fromNote.billingAddress) next.billingAddress = fromNote.billingAddress;
+      if (!next.shippingAddress && fromNote.shippingAddress) {
+        next.shippingAddress = fromNote.shippingAddress;
+        next.receiverAddress = fromNote.shippingAddress;
+      }
+      next.notes = '';
+    }
     if (
       (next.billingAddress || '') === beforeBill &&
-      (next.shippingAddress || next.receiverAddress || '') === beforeShip
+      (next.shippingAddress || next.receiverAddress || '') === beforeShip &&
+      (next.notes || '') === beforeNotes
     ) {
       continue;
     }
@@ -537,11 +606,13 @@ export function parseCsvCustomers(text: string): Array<Omit<Customer, 'id' | 'cr
     for (let i = 0; i < headers.length; i += 1) {
       const h = headers[i];
       for (const alias of aliases) {
-        if (h === alias || h.includes(alias)) {
-          if (alias.length > bestLen) {
-            bestIdx = i;
-            bestLen = alias.length;
-          }
+        if (!(h === alias || h.includes(alias))) continue;
+        if (h.includes('name') && !alias.includes('name')) continue;
+        if ((h.includes('email') || h.includes('e-mail')) && !alias.includes('mail')) continue;
+        if ((h.includes('phone') || h.includes('mobile')) && !alias.includes('phone')) continue;
+        if (alias.length > bestLen) {
+          bestIdx = i;
+          bestLen = alias.length;
         }
       }
     }
@@ -552,7 +623,10 @@ export function parseCsvCustomers(text: string): Array<Omit<Customer, 'id' | 'cr
     const headers = row.map(normalize);
     const hasName = findIdx(headers, ['name', 'customer', 'client', 'company', 'business']) >= 0;
     const hasAnyContact = findIdx(headers, ['email', 'phone', 'mobile', 'cell']) >= 0;
-    return hasName && hasAnyContact;
+    const hasAddress = headers.some((header) =>
+      /ship\s*-?\s*to|pay\s*-?\s*to|bill\s*-?\s*to|address/.test(header)
+    );
+    return hasName && (hasAnyContact || hasAddress);
   });
 
   const dataStartIdx = headerRowIdx >= 0 ? headerRowIdx + 1 : 0;
@@ -565,12 +639,20 @@ export function parseCsvCustomers(text: string): Array<Omit<Customer, 'id' | 'cr
   const billNameIdx = findIdx(headers, ['bill to name', 'billing name', 'bill name']);
   const shipNameIdx = findIdx(headers, ['ship to name', 'shipping name', 'ship name']);
   const billIdx = findIdx(headers, [
+    'pay to address',
+    'pay-to address',
     'bill to address',
     'billing address',
     'bill address',
     'bill-to address',
     'billto address',
-    'billing addr'
+    'billing addr',
+    'pay to',
+    'pay-to',
+    'payto',
+    'bill to',
+    'bill-to',
+    'billto'
   ]);
   const shipIdx = findIdx(headers, [
     'ship to address',
@@ -578,7 +660,12 @@ export function parseCsvCustomers(text: string): Array<Omit<Customer, 'id' | 'cr
     'ship address',
     'ship-to address',
     'shipto address',
-    'shipping addr'
+    'shipping addr',
+    'deliver to',
+    'delivery address',
+    'ship to',
+    'ship-to',
+    'shipto'
   ]);
   // Generic full-address column (QB contact list often uses "Address" with Bill:|Ship: inside).
   let addressIdx = findIdx(headers, ['full address', 'complete address', 'address']);
@@ -600,13 +687,20 @@ export function parseCsvCustomers(text: string): Array<Omit<Customer, 'id' | 'cr
       const name = (cols[resolvedNameIdx] || '').trim();
       const email = emailIdx >= 0 ? (cols[emailIdx] || '').trim() : '';
       const phone = phoneIdx >= 0 ? (cols[phoneIdx] || '').trim() : '';
-      const notes = notesIdx >= 0 ? (cols[notesIdx] || '').trim() : '';
+      const rawNotes = notesIdx >= 0 ? (cols[notesIdx] || '').trim() : '';
+      const fromNote = addressFromCustomerNote(rawNotes);
       const billingName = billNameIdx >= 0 ? (cols[billNameIdx] || '').trim() : '';
       const shippingName = shipNameIdx >= 0 ? (cols[shipNameIdx] || '').trim() : '';
       const billCell = billIdx >= 0 ? (cols[billIdx] || '').trim() : '';
       const shipCell = shipIdx >= 0 ? (cols[shipIdx] || '').trim() : '';
       const addressCell = addressIdx >= 0 ? (cols[addressIdx] || '').trim() : '';
-      const addresses = resolveImportedAddresses({ billCell, shipCell, addressCell });
+      const addresses = resolveImportedAddresses({
+        billCell: billCell || fromNote.billingAddress || '',
+        shipCell: shipCell || fromNote.shippingAddress || '',
+        addressCell,
+        hasBillColumn: billIdx >= 0 || Boolean(fromNote.billingAddress),
+        hasShipColumn: shipIdx >= 0 || Boolean(fromNote.shippingAddress)
+      });
 
       return withSplitCustomerAddresses({
         name,
@@ -617,7 +711,7 @@ export function parseCsvCustomers(text: string): Array<Omit<Customer, 'id' | 'cr
         shippingName: shippingName || undefined,
         shippingAddress: addresses.shippingAddress,
         receiverAddress: addresses.shippingAddress,
-        notes: notes || undefined
+        notes: fromNote.isAddressNote ? undefined : rawNotes || undefined
       });
     })
     .filter((row) => {
@@ -722,7 +816,9 @@ export async function bulkImportCustomers(
     const shippingChanged =
       (nextShipping || '') !== (existing.shippingAddress || existing.receiverAddress || '');
 
-    if (!billingChanged && !shippingChanged && !existingHadCombined) continue;
+    const fromExistingNote = addressFromCustomerNote(existing.notes || '');
+    const notesChanged = fromExistingNote.isAddressNote;
+    if (!billingChanged && !shippingChanged && !existingHadCombined && !notesChanged) continue;
 
     // Prefer incoming addresses when present; otherwise keep repaired existing split.
     await updateCustomer({
@@ -739,7 +835,8 @@ export async function bulkImportCustomers(
         existing.shippingAddress ||
         existing.receiverAddress,
       billingName: existing.billingName || incoming.billingName,
-      shippingName: existing.shippingName || incoming.shippingName
+      shippingName: existing.shippingName || incoming.shippingName,
+      notes: fromExistingNote.isAddressNote ? '' : existing.notes
     });
     addressesUpdated += 1;
   }

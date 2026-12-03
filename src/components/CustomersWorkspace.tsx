@@ -1503,13 +1503,18 @@ export function CustomersWorkspace({
                       disabled={busy}
                     />
                   )}
-                  <input
-                    value={editNotes}
-                    onChange={(e) => setEditNotes(e.target.value)}
-                    placeholder={t('customers.notes')}
-                    className="px-3 py-2 border border-gray-200 rounded-xl text-sm md:col-span-2"
-                    disabled={busy}
-                  />
+                  <label className="md:col-span-2 block">
+                    <span className="mb-1 block text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      {t('customers.notes')}
+                    </span>
+                    <input
+                      value={editNotes}
+                      onChange={(e) => setEditNotes(e.target.value)}
+                      placeholder={t('customers.notesPlaceholder')}
+                      className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm"
+                      disabled={busy}
+                    />
+                  </label>
                 </div>
                 <button
                   type="button"

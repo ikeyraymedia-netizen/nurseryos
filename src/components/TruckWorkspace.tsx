@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CustomerOrder, Truck, ContainerWeight, Customer, InventoryPlant } from '../types';
 import { AppPermissions } from '../lib/permissions';
 import { notifyInventorySyncIssue, subscribeToInventory } from '../lib/inventory';
@@ -123,6 +123,12 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
   const t = useT();
   const dp = usePlantDisplay();
   const directShipTruck = isDirectShipTruck(truck);
+  const canEditStaging = permissions.canEditTrucks || permissions.canCheckOffLoading;
+  const [stagedLocation, setStagedLocation] = useState(truck.stagedLocation || '');
+  const [savingStagedLocation, setSavingStagedLocation] = useState(false);
+  const stagedSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const truckRef = useRef(truck);
+  truckRef.current = truck;
   const [truckTypes, setTruckTypes] = useState<TruckTypeEntry[]>(DEFAULT_TRUCK_TYPES);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [updatingItemId, setUpdatingItemId] = useState<string | null>(null);
@@ -141,6 +147,30 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
   const [inventoryPlants, setInventoryPlants] = useState<InventoryPlant[]>([]);
 
   useEffect(() => subscribeToInventory(setInventoryPlants), []);
+  useEffect(() => {
+    setStagedLocation(truck.stagedLocation || '');
+  }, [truck.id, truck.stagedLocation]);
+  useEffect(() => {
+    return () => {
+      if (stagedSaveRef.current) clearTimeout(stagedSaveRef.current);
+    };
+  }, []);
+
+  const handleStagedLocationChange = (value: string) => {
+    if (!canEditStaging) return;
+    setStagedLocation(value);
+    setSavingStagedLocation(true);
+    if (stagedSaveRef.current) clearTimeout(stagedSaveRef.current);
+    stagedSaveRef.current = setTimeout(async () => {
+      try {
+        await updateTruck({ ...truckRef.current, stagedLocation: value.trim() });
+      } catch (err) {
+        console.error('Failed to update truck staging:', err);
+      } finally {
+        setSavingStagedLocation(false);
+      }
+    }, 800);
+  };
   useEffect(() => {
     if (!tenantId) return;
     return subscribeToTruckTypes(tenantId, (list) => setTruckTypes(list.types));
@@ -867,6 +897,12 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
                     Carrier: {truck.carrier}
                   </span>
                 )}
+                {truck.stagedLocation?.trim() && (
+                  <span className="flex items-center font-black text-amber-950 bg-amber-300 px-2.5 py-0.5 rounded shadow-sm shrink-0">
+                    <MapPin className="h-3.5 w-3.5 mr-1 shrink-0" />
+                    {t('trucks.stagedAt', { place: truck.stagedLocation.trim() })}
+                  </span>
+                )}
                 <span className="flex items-center">
                   <Calendar className="h-3.5 w-3.5 mr-1 text-ink-400" />
                   Created: {new Date(truck.dateCreated).toLocaleDateString()}
@@ -1079,6 +1115,36 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
             </p>
           </div>
         )}
+      </div>
+
+      <div className="bg-amber-50 border-b border-amber-200 px-4 py-3 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center space-x-3 shrink-0">
+          <div className="bg-amber-200 text-amber-950 p-2 rounded-xl border border-amber-300">
+            <MapPin className="h-5 w-5" />
+          </div>
+          <div>
+            <h4 className="text-xs font-black text-amber-950 uppercase tracking-wider font-mono">
+              {t('trucks.stagingLocation')}
+            </h4>
+            <p className="text-xs text-amber-900/80 font-medium mt-0.5">{t('trucks.stagingHint')}</p>
+          </div>
+        </div>
+        <div className="flex-1 max-w-md relative">
+          <input
+            type="text"
+            placeholder={t('trucks.stagingPlaceholder')}
+            value={stagedLocation}
+            readOnly={!canEditStaging}
+            onChange={(e) => handleStagedLocationChange(e.target.value)}
+            className="block w-full px-4 py-2 bg-white border border-amber-300 rounded-xl text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400/40 focus:border-amber-500 shadow-inner read-only:bg-amber-100/60"
+          />
+          {savingStagedLocation && (
+            <div className="absolute right-3 top-2.5 flex items-center space-x-1.5 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-lg">
+              <span className="w-1.5 h-1.5 bg-amber-600 rounded-full animate-ping" />
+              <span className="text-[10px] font-bold text-amber-900 font-mono">{t('trucks.saving')}</span>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Stats KPI Ribbon */}

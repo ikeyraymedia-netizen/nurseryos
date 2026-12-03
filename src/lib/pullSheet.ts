@@ -620,6 +620,7 @@ export function downloadTruckPullSheetPdf(params: {
     truck.owner ? `Owner: ${truck.owner}` : null,
     truck.truckType ? `Type: ${truck.truckType}` : null,
     truck.carrier ? `Carrier: ${truck.carrier}` : null,
+    truck.stagedLocation?.trim() ? `Staged: ${truck.stagedLocation.trim()}` : null,
     onlyOrder ? null : `Orders: ${truckOrders.length}`,
     `Printed: ${new Date().toLocaleString()}`
   ].filter(Boolean) as string[];

@@ -576,6 +576,11 @@ export const TrucksList: React.FC<TrucksListProps> = ({
                           {truck.carrier && (
                             <p className="text-xs text-gray-500 font-medium">Carrier: {truck.carrier}</p>
                           )}
+                          {truck.stagedLocation?.trim() && (
+                            <p className="text-xs font-bold text-amber-950">
+                              {t('trucks.stagedAt', { place: truck.stagedLocation.trim() })}
+                            </p>
+                          )}
                           {truck.truckType && truck.truckType !== DIRECT_SHIP_TRUCK_TYPE && (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-ink-50 text-ink-800 font-mono text-[10px] border border-ink-100/30 font-bold">
                               {truck.truckType}

@@ -1432,6 +1432,7 @@ export async function addTruck(truck: Omit<Truck, 'id' | 'dateCreated' | 'status
       carrier: truck.carrier || '',
       truckType: truck.truckType || '',
       notes: truck.notes || '',
+      stagedLocation: truck.stagedLocation || '',
       loadingDate: truck.loadingDate || '',
       owner: truck.owner || '',
       ...(truck.directShip ? { directShip: true } : {}),

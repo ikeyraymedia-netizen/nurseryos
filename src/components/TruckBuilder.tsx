@@ -39,6 +39,7 @@ export const TruckBuilder: React.FC<TruckBuilderProps> = ({
   const [truckType, setTruckType] = useState('');
   const [truckTypeOptions, setTruckTypeOptions] = useState<TruckTypeEntry[]>(DEFAULT_TRUCK_TYPES);
   const [notes, setNotes] = useState('');
+  const [stagedLocation, setStagedLocation] = useState('');
   const [loadingDate, setLoadingDate] = useState(() => toDateKey(new Date()));
   const [owner, setOwner] = useState('');
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
@@ -54,6 +55,7 @@ export const TruckBuilder: React.FC<TruckBuilderProps> = ({
       const savedType = truckToEdit.truckType || '';
       setTruckType(savedType === DIRECT_SHIP_TRUCK_TYPE ? '' : savedType);
       setNotes(truckToEdit.notes || '');
+      setStagedLocation(truckToEdit.stagedLocation || '');
       setLoadingDate(truckToEdit.loadingDate || toDateKey(new Date()));
       setOwner(truckToEdit.owner || '');
       setSelectedOrderIds(truckToEdit.orderIds || []);
@@ -65,6 +67,7 @@ export const TruckBuilder: React.FC<TruckBuilderProps> = ({
       setCarrier('');
       setTruckType('');
       setNotes('');
+      setStagedLocation('');
       setLoadingDate(toDateKey(new Date()));
       setOwner('');
       setSelectedOrderIds([]);
@@ -146,6 +149,7 @@ export const TruckBuilder: React.FC<TruckBuilderProps> = ({
           carrier: carrier.trim(),
           truckType: truckType,
           notes: notes.trim(),
+          stagedLocation: stagedLocation.trim(),
           loadingDate: loadingDate,
           owner: owner,
           orderIds: selectedOrderIds,
@@ -159,6 +163,7 @@ export const TruckBuilder: React.FC<TruckBuilderProps> = ({
           carrier: carrier.trim(),
           truckType: truckType,
           notes: notes.trim(),
+          stagedLocation: stagedLocation.trim(),
           loadingDate: loadingDate,
           owner: owner,
           orderIds: selectedOrderIds,
@@ -348,10 +353,23 @@ export const TruckBuilder: React.FC<TruckBuilderProps> = ({
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-gray-700 font-mono mb-1.5 uppercase">
-              {t('trucks.driverNotes')}
-            </label>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 font-mono mb-1.5 uppercase">
+                {t('trucks.stagingLocation')}
+              </label>
+              <input
+                type="text"
+                value={stagedLocation}
+                onChange={(e) => setStagedLocation(e.target.value)}
+                placeholder={t('trucks.stagingPlaceholder')}
+                className="block w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-ink-500 bg-gray-50 focus:bg-white transition-all font-sans font-medium"
+              />
+              <p className="text-[10px] text-gray-500 mt-1 leading-snug">{t('trucks.stagingHint')}</p>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 font-mono mb-1.5 uppercase">
+                {t('trucks.driverNotes')}
+              </label>
             <textarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}

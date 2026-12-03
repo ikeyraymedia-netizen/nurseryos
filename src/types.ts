@@ -371,6 +371,8 @@ export interface Truck {
   carrier?: string; // e.g. "Cajun Freight"
   truckType?: string; // e.g. "Gooseneck", "26' Box", etc.
   notes?: string; // e.g. "Load large items first"
+  /** Where this truck is staged in the yard. */
+  stagedLocation?: string;
   dateCreated: string; // ISO string
   status: 'pending' | 'loading' | 'completed';
   orderIds: string[]; // List of order IDs assigned to this truck

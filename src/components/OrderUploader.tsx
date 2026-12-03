@@ -11,7 +11,8 @@ import {
   DollarSign,
   ClipboardList,
   Search,
-  Trash2
+  Trash2,
+  X
 } from 'lucide-react';
 import { addCustomerOrder, setOrderDirectShip } from '../lib/db';
 import { parseDateKey, toDateKey } from '../lib/dates';
@@ -120,6 +121,7 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
   const salesRepOptions = useSalesRepOptions(tenantId);
   const [isDragging, setIsDragging] = useState(false);
   const [inputMode, setInputMode] = useState<InputMode>('file');
+  const [composerOpen, setComposerOpen] = useState(false);
   const [pastedText, setPastedText] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -867,12 +869,63 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
     void processFile(file, text);
   };
 
+  const closeComposer = () => {
+    if (loading || saving) return;
+    setComposerOpen(false);
+  };
+
   return (
-    <div id="uploader-card" className="bg-white rounded-2xl shadow-md border-t-4 border-t-ink-700 border-x border-b border-slate-200/95 p-6">
-      <div className="flex items-center space-x-2.5 mb-4">
+    <>
+    <div className="bg-white rounded-2xl shadow-md border border-slate-200/95 p-4">
+      <div className="flex items-center space-x-2.5 mb-2">
         <Upload className="h-5 w-5 text-ink-800 font-bold" />
-        <h3 className="text-lg font-bold text-gray-900 font-sans">{t('upload.addOrder')}</h3>
+        <h3 className="text-base font-bold text-gray-900 font-sans">{t('upload.addOrder')}</h3>
       </div>
+      <p className="text-xs text-slate-600 mb-3 leading-relaxed">
+        Upload a file, paste the order, or type the plants. It opens in a larger window.
+      </p>
+      <button
+        type="button"
+        onClick={() => setComposerOpen(true)}
+        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-ink-700 hover:bg-ink-800 text-white text-xs font-bold rounded-xl shadow transition-colors"
+      >
+        <Plus className="h-4 w-4" />
+        {pendingDraft || loading ? 'Continue order' : 'Start order'}
+      </button>
+    </div>
+    {composerOpen && (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-6">
+      <button
+        type="button"
+        aria-label="Close"
+        className="absolute inset-0 bg-slate-900/45"
+        onClick={closeComposer}
+      />
+      <div
+        id="uploader-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-order-title"
+        className="relative z-10 flex w-full max-w-4xl max-h-[min(920px,calc(100dvh-1.5rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+      >
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-7">
+        <div className="flex items-center space-x-2.5 min-w-0">
+          <Upload className="h-5 w-5 text-ink-800 font-bold shrink-0" />
+          <h3 id="add-order-title" className="text-lg font-bold text-gray-900 font-sans truncate">
+            {t('upload.addOrder')}
+          </h3>
+        </div>
+        <button
+          type="button"
+          onClick={closeComposer}
+          disabled={loading || saving}
+          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40"
+          aria-label="Close"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+      <div className="overflow-y-auto px-5 py-5 sm:px-7 sm:py-6">
 
       <p className="text-sm text-slate-600 mb-4 leading-relaxed font-medium">
         Upload plant paperwork, paste plain text, or type lines by hand. After AI reads a file or
@@ -1452,6 +1505,19 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
                           required
                         />
                       </div>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[10px] text-slate-400 shrink-0 w-10">Note</span>
+                        <input
+                          type="text"
+                          value={item.notes || ''}
+                          disabled={saving}
+                          onChange={(e) =>
+                            updateDraftItem(item.id, { notes: e.target.value || undefined })
+                          }
+                          placeholder="Optional note…"
+                          className="min-w-0 flex-1 bg-transparent border-0 border-b border-slate-200 px-0 py-0.5 text-[11px] text-slate-600 italic placeholder:text-slate-300 focus:outline-none focus:border-ink-500"
+                        />
+                      </div>
                     </div>
                   );
                 }
@@ -1756,6 +1822,10 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
           </div>
         </div>
       )}
+      </div>
+      </div>
     </div>
+    )}
+    </>
   );
 };

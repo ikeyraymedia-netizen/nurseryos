@@ -3749,17 +3749,13 @@ export function registerQuickbooksRoutes(app: Express) {
       }
 
       const snap = await getAdminDb().doc(`tenants/${tenantId}/documents/${documentId}`).get();
-      if (!snap.exists) {
-        res.json({ skipped: true, reason: 'not_found' });
-        return;
-      }
-      const doc = snap.data() || {};
-      const qboId = String(doc.qboInvoiceId || '').trim();
+      const doc = snap.exists ? snap.data() || {} : {};
+      const qboId = String(doc.qboInvoiceId || req.body?.qboInvoiceId || '').trim();
       if (!qboId) {
-        res.json({ skipped: true, reason: 'not_synced' });
+        res.json({ skipped: true, reason: snap.exists ? 'not_synced' : 'not_found' });
         return;
       }
-      const docType = salesDocKind(doc.type) || 'invoice';
+      const docType = salesDocKind(doc.type || req.body?.documentType) || 'invoice';
       const result = await deleteQboTxn(tenantId, docType, qboId);
       res.json({ success: true, ...result });
     })

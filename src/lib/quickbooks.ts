@@ -353,7 +353,15 @@ export async function fetchHighestQuickbooksDocNumber(
 export async function deleteLinkedQuickbooksDocument(params: {
   tenantId: string;
   documentId: string;
-}): Promise<{ skipped?: boolean; deleted?: boolean; voided?: boolean; alreadyGone?: boolean }> {
+  qboInvoiceId?: string | null;
+  documentType?: string | null;
+}): Promise<{
+  skipped?: boolean;
+  reason?: string;
+  deleted?: boolean;
+  voided?: boolean;
+  alreadyGone?: boolean;
+}> {
   const res = await fetch('/api/quickbooks/delete-document', {
     method: 'POST',
     headers: await authHeaders(),

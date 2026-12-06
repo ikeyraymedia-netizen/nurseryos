@@ -450,6 +450,7 @@ type PullSheetLine = {
   pulled: number;
   loaded: number;
   notes?: string;
+  internalNote?: string;
   isAddition?: boolean;
 };
 
@@ -459,11 +460,18 @@ function pullSheetLineDetail(line: { notes?: string; isAddition?: boolean }): st
     .join(' · ');
 }
 
+function pullSheetInternalDetail(line: { internalNote?: string }): string {
+  const text = String(line.internalNote || '').trim();
+  return text ? `Internal: ${text}` : '';
+}
+
 function pullSheetRowHeight(pdf: jsPDF, line: PullSheetLine): number {
   const nameLines = pdf.splitTextToSize(line.plantName, 240);
   const detail = pullSheetLineDetail(line);
   const detailLines = detail ? pdf.splitTextToSize(detail, 240).length : 0;
-  return Math.max(16, nameLines.length * 11 + detailLines * 9 + 4);
+  const internal = pullSheetInternalDetail(line);
+  const internalLines = internal ? pdf.splitTextToSize(internal, 240).length : 0;
+  return Math.max(16, nameLines.length * 11 + detailLines * 9 + internalLines * 9 + 4);
 }
 
 function previewVendorLine(line: {
@@ -529,6 +537,8 @@ function drawPullSheetLineRow(
     pdf.text(nameLines[i], col.plant + 2, baseline + i * 11);
   }
   const detail = pullSheetLineDetail(line);
+  const internal = pullSheetInternalDetail(line);
+  let detailOffset = 0;
   if (detail) {
     const detailLines = pdf.splitTextToSize(detail, 240);
     pdf.setFontSize(7.5);
@@ -537,6 +547,21 @@ function drawPullSheetLineRow(
     detailLines.forEach((text: string, i: number) => {
       pdf.text(text, col.plant + 2, baseline + nameLines.length * 11 + i * 9 - 2);
     });
+    detailOffset = detailLines.length * 9;
+  }
+  if (internal) {
+    const internalLines = pdf.splitTextToSize(internal, 240);
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(126, 34, 206);
+    internalLines.forEach((text: string, i: number) => {
+      pdf.text(
+        text,
+        col.plant + 2,
+        baseline + nameLines.length * 11 + detailOffset + i * 9 - 2
+      );
+    });
+  }
+  if (detail || internal) {
     pdf.setFontSize(9);
     pdf.setTextColor(30, 30, 30);
   }
@@ -672,6 +697,7 @@ export function downloadTruckPullSheetPdf(params: {
         pulled: item.pulledQuantity ?? 0,
         loaded: item.loadedQuantity,
         notes: item.notes,
+        internalNote: item.internalNote,
         isAddition: item.isAddition
       };
       const rowH = pullSheetRowHeight(pdf, line);

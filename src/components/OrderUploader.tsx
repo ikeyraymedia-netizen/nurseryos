@@ -1514,8 +1514,21 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
                           onChange={(e) =>
                             updateDraftItem(item.id, { notes: e.target.value || undefined })
                           }
-                          placeholder="Optional note…"
+                          placeholder={t('loader.customerNotePlaceholder')}
                           className="min-w-0 flex-1 bg-transparent border-0 border-b border-slate-200 px-0 py-0.5 text-[11px] text-slate-600 italic placeholder:text-slate-300 focus:outline-none focus:border-ink-500"
+                        />
+                      </div>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[10px] text-purple-700 shrink-0">{t('loader.internalNote')}</span>
+                        <input
+                          type="text"
+                          value={item.internalNote || ''}
+                          disabled={saving}
+                          onChange={(e) =>
+                            updateDraftItem(item.id, { internalNote: e.target.value || undefined })
+                          }
+                          placeholder={t('loader.internalNotePlaceholder')}
+                          className="min-w-0 flex-1 bg-purple-50/40 border-0 border-b border-purple-200 px-0 py-0.5 text-[11px] text-purple-900 italic placeholder:text-purple-300 focus:outline-none focus:border-purple-600"
                         />
                       </div>
                     </div>
@@ -1550,6 +1563,11 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
                         {item.notes?.trim() ? (
                           <p className="mt-1 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-100/60 rounded px-1.5 py-0.5 inline-block">
                             {t('loader.notePrefix', { text: item.notes.trim() })}
+                          </p>
+                        ) : null}
+                        {item.internalNote?.trim() ? (
+                          <p className="mt-1 ml-1 text-[11px] font-medium text-purple-800 bg-purple-50 border border-purple-200 rounded px-1.5 py-0.5 inline-block">
+                            {t('loader.internalNotePrefix', { text: item.internalNote.trim() })}
                           </p>
                         ) : null}
                       </div>

@@ -34,12 +34,13 @@ type PlantSearchHit = {
   remaining: number;
   vendor?: string;
   notes?: string;
+  internalNote?: string;
   /** Why this line matched the query. */
   matchedBy: 'plant' | 'vendor' | 'both';
 };
 
 function lineMatchesQuery(item: PlantOrderItem, q: string): boolean {
-  const plantHay = [item.plantName, item.containerSize, item.notes || '']
+  const plantHay = [item.plantName, item.containerSize, item.notes || '', item.internalNote || '']
     .join(' ')
     .toLowerCase();
   const vendorHay = String(item.vendor || '')
@@ -83,7 +84,7 @@ function lineHitsForQuery(items: PlantOrderItem[], q: string): PlantSearchHit[] 
     if (remaining <= 0) continue;
     if (!lineMatchesQuery(item, q)) continue;
 
-    const plantHay = [item.plantName, item.containerSize, item.notes || '']
+    const plantHay = [item.plantName, item.containerSize, item.notes || '', item.internalNote || '']
       .join(' ')
       .toLowerCase();
     const vendorName = String(item.vendor || '').trim();
@@ -98,6 +99,7 @@ function lineHitsForQuery(items: PlantOrderItem[], q: string): PlantSearchHit[] 
       remaining,
       ...(vendorName ? { vendor: vendorName } : {}),
       ...(item.notes?.trim() ? { notes: item.notes.trim() } : {}),
+      ...(item.internalNote?.trim() ? { internalNote: item.internalNote.trim() } : {}),
       matchedBy: plantMatch && vendorMatch ? 'both' : vendorMatch ? 'vendor' : 'plant'
     });
   }
@@ -390,6 +392,9 @@ export const OrdersList: React.FC<OrdersListProps> = ({
                         ) : null}
                         {hit.notes ? (
                           <span className="text-teal-700/80"> · {hit.notes}</span>
+                        ) : null}
+                        {hit.internalNote ? (
+                          <span className="text-purple-800"> · {hit.internalNote}</span>
                         ) : null}
                       </p>
                     ))}

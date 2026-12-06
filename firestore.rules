@@ -316,6 +316,12 @@ service cloud.firestore {
         allow create, update, delete: if canWriteSourcing(tenantId);
       }
 
+      match /restoreBin/{itemId} {
+        allow read, delete: if isAdminOrOwner(tenantId);
+        allow create: if canManageCustomersAndDocs(tenantId);
+        allow update: if false;
+      }
+
       match /auditLog/{eventId} {
         allow read: if isAdminOrOwner(tenantId) || isOffice(tenantId) || isSales(tenantId);
         allow create: if isMember(tenantId);

@@ -479,6 +479,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         unitPrice?: number;
         unitCost?: number;
         notes?: string;
+        internalNote?: string;
         substitutes?: string;
         unavailable?: boolean;
         includePhotoLink?: boolean;
@@ -494,6 +495,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         unitPrice: item.unitPrice,
         unitCost: item.unitCost,
         notes: item.notes,
+        internalNote:
+          item.internalNote ||
+          liveOrderItems.find((live) => live.id === item.id)?.internalNote,
         substitutes: item.substitutes,
         unavailable: item.unavailable,
         includePhotoLink: item.includePhotoLink,
@@ -2387,14 +2391,17 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
     setIsSaving(true);
     try {
       const doc = paymentDocument;
-      if (doc?.type === 'invoice' && doc.orderId === order.id && !order.id.startsWith('preview-')) {
+      const releasedInvoicedQuantities = Boolean(
+        doc?.type === 'invoice' && doc.orderId === order.id && !order.id.startsWith('preview-')
+      );
+      if (releasedInvoicedQuantities && doc) {
         const restoredItems = restoreInvoicedQuantitiesAfterDelete(
           order.items,
           doc.items.map((item) => ({ id: item.id, quantity: item.quantity }))
         );
         await updateCustomerOrder({ ...order, items: restoredItems });
       }
-      await deleteCustomerDocument(savedDocumentId);
+      await deleteCustomerDocument(savedDocumentId, { releasedInvoicedQuantities });
       void logAuditEvent({
         action: `${documentType}.deleted`,
         summary: `Deleted ${documentType} ${label}`,
@@ -2597,6 +2604,7 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
             unitPrice: item.unitPrice,
             unitCost: item.unitCost,
             notes: item.notes,
+            internalNote: item.internalNote,
             vendor: item.vendor
           }));
 
@@ -2650,6 +2658,7 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
             unitPrice: fromWorking.unitPrice,
             unitCost: fromWorking.unitCost,
             notes: fromWorking.notes,
+            internalNote: fromWorking.internalNote,
             vendor: fromWorking.vendor
           };
         });
@@ -5408,11 +5417,17 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                                 {t('invoice.notAvailable')}
                               </span>
                             )}
-                            {!canEditLines && (item.notes?.trim() || subs.trim()) ? (
+                            {!canEditLines &&
+                            (item.notes?.trim() || item.internalNote?.trim() || subs.trim()) ? (
                               <div className="mt-0.5 space-y-0.5">
                                 {item.notes?.trim() ? (
                                   <p className="text-[10px] text-gray-500 italic break-words">
                                     {item.notes.trim()}
+                                  </p>
+                                ) : null}
+                                {item.internalNote?.trim() ? (
+                                  <p className="text-[10px] text-purple-800 italic break-words print:hidden">
+                                    {t('loader.internalNotePrefix', { text: item.internalNote.trim() })}
                                   </p>
                                 ) : null}
                                 {subs.trim() ? (
@@ -5554,6 +5569,20 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                                 className="min-w-0 flex-1 bg-transparent border-0 border-b border-slate-200 px-0 py-0.5 text-[11px] text-slate-600 italic placeholder:text-slate-300 focus:outline-none focus:border-ink-500"
                               />
                             </div>
+                            <div className="flex items-center gap-2 min-w-0 print:hidden">
+                              <span className="text-[10px] text-purple-700 shrink-0">{t('loader.internalNote')}</span>
+                              <input
+                                type="text"
+                                value={item.internalNote || ''}
+                                onChange={(e) =>
+                                  updateDraftLine(item.id, {
+                                    internalNote: e.target.value || undefined
+                                  })
+                                }
+                                placeholder={t('loader.internalNotePlaceholder')}
+                                className="min-w-0 flex-1 bg-transparent border-0 border-b border-purple-200 px-0 py-0.5 text-[11px] text-purple-900 italic placeholder:text-purple-300 focus:outline-none focus:border-purple-600"
+                              />
+                            </div>
                             <div className="flex items-center gap-2 min-w-0 pl-3">
                               <span className="text-[10px] text-slate-400 shrink-0 w-10">Subs</span>
                               <input
@@ -5573,6 +5602,7 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                           </div>
                         )}
                         {canEditLines && documentType !== 'estimate' && (
+                          <>
                           <div className="mt-1.5 flex items-center gap-2 min-w-0">
                             <span className="text-[10px] text-slate-400 shrink-0 w-10">Note</span>
                             <input
@@ -5587,6 +5617,21 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                               className="min-w-0 flex-1 bg-transparent border-0 border-b border-slate-200 px-0 py-0.5 text-[11px] text-slate-600 italic placeholder:text-slate-300 focus:outline-none focus:border-ink-500"
                             />
                           </div>
+                          <div className="mt-1 flex items-center gap-2 min-w-0 print:hidden">
+                            <span className="text-[10px] text-purple-700 shrink-0">{t('loader.internalNote')}</span>
+                            <input
+                              type="text"
+                              value={item.internalNote || ''}
+                              onChange={(e) =>
+                                updateDraftLine(item.id, {
+                                  internalNote: e.target.value || undefined
+                                })
+                              }
+                              placeholder={t('loader.internalNotePlaceholder')}
+                              className="min-w-0 flex-1 bg-transparent border-0 border-b border-purple-200 px-0 py-0.5 text-[11px] text-purple-900 italic placeholder:text-purple-300 focus:outline-none focus:border-purple-600"
+                            />
+                          </div>
+                          </>
                         )}
                       </div>
                     );
@@ -5712,11 +5757,17 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                                 </a>
                               );
                             })()}
-                            {!canEditLines && (item.notes?.trim() || subs.trim()) ? (
+                            {!canEditLines &&
+                            (item.notes?.trim() || item.internalNote?.trim() || subs.trim()) ? (
                               <div className="mt-0.5 space-y-0.5">
                                 {item.notes?.trim() ? (
                                   <p className="text-[10px] text-gray-500 italic">
                                     {item.notes.trim()}
+                                  </p>
+                                ) : null}
+                                {item.internalNote?.trim() ? (
+                                  <p className="text-[10px] text-purple-800 italic print:hidden">
+                                    {t('loader.internalNotePrefix', { text: item.internalNote.trim() })}
                                   </p>
                                 ) : null}
                                 {subs.trim() ? (
@@ -5943,6 +5994,20 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                                     className="min-w-0 flex-1 bg-transparent border-0 border-b border-slate-200 px-0 py-0.5 text-[11px] font-normal text-slate-600 italic placeholder:text-slate-300 focus:outline-none focus:border-ink-500"
                                   />
                                 </div>
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="text-[10px] text-purple-700 shrink-0">{t('loader.internalNote')}</span>
+                                  <input
+                                    type="text"
+                                    value={item.internalNote || ''}
+                                    onChange={(e) =>
+                                      updateDraftLine(item.id, {
+                                        internalNote: e.target.value || undefined
+                                      })
+                                    }
+                                    placeholder={t('loader.internalNotePlaceholder')}
+                                    className="min-w-0 flex-1 bg-transparent border-0 border-b border-purple-200 px-0 py-0.5 text-[11px] font-normal text-purple-900 italic placeholder:text-purple-300 focus:outline-none focus:border-purple-600"
+                                  />
+                                </div>
                                 <div className="flex items-center gap-2 min-w-0 pl-3">
                                   <span className="text-[10px] text-slate-400 shrink-0 w-10">Subs</span>
                                   <input
@@ -5980,19 +6045,35 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                               {renderSourceMatches(item)}
                               </>
                             ) : canEditLines ? (
-                              <div className="mt-1 flex items-center gap-2 min-w-0 max-w-md">
-                                <span className="text-[10px] text-slate-400 shrink-0 w-10">Note</span>
-                                <input
-                                  type="text"
-                                  value={item.notes || ''}
-                                  onChange={(e) =>
-                                    updateDraftLine(item.id, {
-                                      notes: e.target.value || undefined
-                                    })
-                                  }
-                                  placeholder="Optional note…"
-                                  className="min-w-0 flex-1 bg-transparent border-0 border-b border-slate-200 px-0 py-0.5 text-[11px] font-normal text-slate-600 italic placeholder:text-slate-300 focus:outline-none focus:border-ink-500"
-                                />
+                              <div className="mt-1 max-w-md space-y-0.5">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="text-[10px] text-slate-400 shrink-0 w-10">Note</span>
+                                  <input
+                                    type="text"
+                                    value={item.notes || ''}
+                                    onChange={(e) =>
+                                      updateDraftLine(item.id, {
+                                        notes: e.target.value || undefined
+                                      })
+                                    }
+                                    placeholder="Optional note…"
+                                    className="min-w-0 flex-1 bg-transparent border-0 border-b border-slate-200 px-0 py-0.5 text-[11px] font-normal text-slate-600 italic placeholder:text-slate-300 focus:outline-none focus:border-ink-500"
+                                  />
+                                </div>
+                                <div className="flex items-center gap-2 min-w-0 print:hidden">
+                                  <span className="text-[10px] text-purple-700 shrink-0">{t('loader.internalNote')}</span>
+                                  <input
+                                    type="text"
+                                    value={item.internalNote || ''}
+                                    onChange={(e) =>
+                                      updateDraftLine(item.id, {
+                                        internalNote: e.target.value || undefined
+                                      })
+                                    }
+                                    placeholder={t('loader.internalNotePlaceholder')}
+                                    className="min-w-0 flex-1 bg-transparent border-0 border-b border-purple-200 px-0 py-0.5 text-[11px] font-normal text-purple-900 italic placeholder:text-purple-300 focus:outline-none focus:border-purple-600"
+                                  />
+                                </div>
                               </div>
                             ) : null}
                           </td>

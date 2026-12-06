@@ -17,6 +17,7 @@ import {
   withInvoicedQuantitiesFromInvoices
 } from './invoicing';
 import { deleteLinkedQuickbooksDocument, fetchHighestQuickbooksDocNumber } from './quickbooks';
+import { archiveDocument } from './restoreBin';
 import { notifyPushEvent } from './pushNotifications';
 import { applyManualInvoicePayment, setRecordedInvoicePayment } from './manualPayment';
 
@@ -403,9 +404,15 @@ export async function correctCustomerInvoicePayment(
   return { ...applied, paidAt };
 }
 
-export async function deleteCustomerDocument(documentId: string): Promise<void> {
+export async function deleteCustomerDocument(
+  documentId: string,
+  options?: { releasedInvoicedQuantities?: boolean }
+): Promise<void> {
   const tenantId = requireTenantId();
-  await deleteLinkedQuickbooksDocument({ tenantId, documentId });
+  const archived = await archiveDocument(tenantId, documentId, options);
+  if (!archived) {
+    await deleteLinkedQuickbooksDocument({ tenantId, documentId });
+  }
   await deleteDoc(documentDoc(tenantId, documentId));
 }
 

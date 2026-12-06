@@ -132,6 +132,8 @@ export interface PlantOrderItem {
   /** Bayou State: vendor was called about this line. Never printed on pull sheets. */
   calledIn?: boolean;
   notes?: string;
+  /** Nursery-only note. Shown to the team, never on customer PDFs, emails, or vendor texts. */
+  internalNote?: string;
   /** Possible substitute plant material (shown on estimates). Free text, e.g. "Boxwood, Holly". */
   substitutes?: string;
   /** Estimate-only: plant cannot be supplied; shown grayed / not in totals. */

@@ -48,6 +48,7 @@ import { tenantHasModule } from '../lib/modules';
 import { AppLocale, useRoleLabel, useT } from '../lib/i18n';
 import { PushNotificationPanel } from './PushNotificationPanel';
 import { TruckTypesPanel } from './TruckTypesPanel';
+import { RestoreBinPanel } from './RestoreBinPanel';
 
 interface TeamManagerProps {
   tenant: Tenant;
@@ -87,7 +88,9 @@ export function TeamManager({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [settingsPage, setSettingsPage] = useState<'home' | 'team' | 'nursery' | 'books'>('home');
+  const [settingsPage, setSettingsPage] = useState<'home' | 'team' | 'nursery' | 'books' | 'restore'>(
+    'home'
+  );
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [resettingUserId, setResettingUserId] = useState<string | null>(null);
   const [resettingAuthUserId, setResettingAuthUserId] = useState<string | null>(null);
@@ -768,7 +771,9 @@ export function TeamManager({
                   ? t('teamExtra.nurserySection')
                   : settingsPage === 'books'
                     ? t('teamExtra.booksSection')
-                    : t('teamExtra.settingsTitle')}
+                    : settingsPage === 'restore'
+                      ? t('teamExtra.restoreBin')
+                      : t('teamExtra.settingsTitle')}
             </h3>
           </div>
           <button type="button" onClick={onClose} className="text-xs font-bold text-gray-500">
@@ -786,7 +791,8 @@ export function TeamManager({
                 [
                   ['team', t('teamExtra.teamSection'), t('teamExtra.teamSectionHint')],
                   ['nursery', t('teamExtra.nurserySection'), t('teamExtra.nurserySectionHint')],
-                  ['books', t('teamExtra.booksSection'), t('teamExtra.booksSectionHint')]
+                  ['books', t('teamExtra.booksSection'), t('teamExtra.booksSectionHint')],
+                  ['restore', t('teamExtra.restoreBin'), t('teamExtra.restoreBinHint')]
                 ] as const
               ).map(([id, label, hint]) => (
                 <button
@@ -871,6 +877,8 @@ export function TeamManager({
           {onOpenWeights && <TruckTypesPanel tenantId={tenant.id} />}
           </>
           )}
+
+          {settingsPage === 'restore' && <RestoreBinPanel tenantId={tenant.id} />}
 
           {settingsPage === 'books' && (
           <>

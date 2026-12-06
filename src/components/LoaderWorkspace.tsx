@@ -125,6 +125,7 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
   const [editContainerSize, setEditContainerSize] = useState('');
   const [editQuantity, setEditQuantity] = useState(1);
   const [editNotes, setEditNotes] = useState('');
+  const [editInternalNote, setEditInternalNote] = useState('');
   const [editIsAddition, setEditIsAddition] = useState(false);
   const [editInventoryItemId, setEditInventoryItemId] = useState<string | undefined>(undefined);
   const [needsInvoiceSave, setNeedsInvoiceSave] = useState(false);
@@ -339,6 +340,7 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
       quantity: number;
       vendor: string;
       notes: string;
+      internalNote: string;
       inventoryItemId?: string;
     }>
   >([]);
@@ -352,6 +354,7 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
     quantity: 1,
     vendor: '',
     notes: '',
+    internalNote: '',
     inventoryItemId: undefined as string | undefined
   });
 
@@ -401,7 +404,8 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
       ...line,
       plantName: line.plantName.trim(),
       vendor: line.vendor.trim(),
-      notes: line.notes.trim()
+      notes: line.notes.trim(),
+      internalNote: line.internalNote.trim()
     }));
 
     if (rows.length === 0) {
@@ -436,6 +440,7 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
         loadedQuantity: 0,
         pulledQuantity: 0,
         notes: row.notes || undefined,
+        internalNote: row.internalNote || undefined,
         vendor: permissions.canUseVendors ? row.vendor || undefined : undefined,
         inventoryItemId: row.inventoryItemId || undefined,
         isAddition: newIsAddition,
@@ -644,6 +649,7 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
             loadedQuantity: loadedQty,
             pulledQuantity: pulledQty,
             notes: editNotes.trim() || undefined,
+            internalNote: editInternalNote.trim() || undefined,
             inventoryItemId: editInventoryItemId || undefined,
             isAddition: editIsAddition
           };
@@ -1227,9 +1233,21 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
                               value={editNotes}
                               onChange={(e) => setEditNotes(e.target.value)}
                               className="block w-full px-2.5 py-1.5 border border-gray-250 rounded-lg text-xs focus:outline-none focus:border-ink-500 bg-white font-medium text-gray-800"
-                              placeholder={t('loader.optionalNotes')}
+                              placeholder={t('loader.customerNotePlaceholder')}
                             />
                           </div>
+                        </div>
+                        <div>
+                          <label className="block text-[9px] font-bold text-purple-700 uppercase font-mono mb-1">
+                            {t('loader.internalNote')}
+                          </label>
+                          <input
+                            type="text"
+                            value={editInternalNote}
+                            onChange={(e) => setEditInternalNote(e.target.value)}
+                            className="block w-full px-2.5 py-1.5 border border-purple-300 rounded-lg text-xs focus:outline-none focus:border-purple-600 bg-purple-50/70 font-medium text-purple-950 placeholder:text-purple-300"
+                            placeholder={t('loader.internalNotePlaceholder')}
+                          />
                         </div>
 
                         <div className="flex items-center justify-between pt-1 border-t border-gray-200">
@@ -1307,6 +1325,7 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
                                   setEditContainerSize(item.containerSize);
                                   setEditQuantity(item.quantity);
                                   setEditNotes(item.notes || '');
+                                  setEditInternalNote(item.internalNote || '');
                                   setEditIsAddition(!!item.isAddition);
                                   setEditInventoryItemId(item.inventoryItemId);
                                 }}
@@ -1332,6 +1351,11 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
                             {item.notes && (
                               <span className="text-amber-800 bg-amber-50 border border-amber-100/50 px-1.5 py-0.5 rounded font-medium">
                                 {t('loader.notePrefix', { text: item.notes })}
+                              </span>
+                            )}
+                            {item.internalNote?.trim() && (
+                              <span className="text-purple-800 bg-purple-50 border border-purple-200 px-1.5 py-0.5 rounded font-medium">
+                                {t('loader.internalNotePrefix', { text: item.internalNote.trim() })}
                               </span>
                             )}
                             <span className="font-mono shrink-0">Unit Wt: {unitWeight} lbs</span>
@@ -1706,7 +1730,7 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
                           </label>
                           <input
                             type="text"
-                            placeholder="e.g. Late addition / Tag-along"
+                            placeholder={t('loader.customerNotePlaceholder')}
                             value={line.notes}
                             onChange={(e) =>
                               setAddLines((prev) =>
@@ -1718,6 +1742,26 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
                             className="block w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-ink-500 bg-white transition-all font-medium text-gray-800"
                           />
                         </div>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-purple-700 uppercase font-mono mb-1">
+                          {t('loader.internalNote')}
+                        </label>
+                        <input
+                          type="text"
+                          placeholder={t('loader.internalNotePlaceholder')}
+                          value={line.internalNote}
+                          onChange={(e) =>
+                            setAddLines((prev) =>
+                              prev.map((row) =>
+                                row.key === line.key
+                                  ? { ...row, internalNote: e.target.value }
+                                  : row
+                              )
+                            )
+                          }
+                          className="block w-full px-3 py-2 border border-purple-300 rounded-lg text-sm focus:outline-none focus:border-purple-600 bg-purple-50/70 transition-all font-medium text-purple-950 placeholder:text-purple-300"
+                        />
                       </div>
                     </div>
                   ))}

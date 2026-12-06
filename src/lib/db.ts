@@ -1319,6 +1319,9 @@ export async function setOrderDirectShip(
 
 export async function deleteCustomerOrder(orderId: string): Promise<void> {
   const tenantId = requireTenantId();
+  const { archiveOrder } = await import('./restoreBin');
+  await archiveOrder(tenantId, orderId);
+
   const orders = getLocalOrders();
   const filtered = orders.filter((o) => o.id !== orderId);
   saveLocalOrders(filtered);

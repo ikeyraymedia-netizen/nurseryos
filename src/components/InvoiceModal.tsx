@@ -4058,69 +4058,6 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
             </button>
           </div>
 
-          {tenantId && (useQboPayLinks || useStripePayLinks) && documentType === 'invoice' && (
-            <div className="rounded-xl border border-sky-200 bg-sky-50 p-2.5 space-y-2">
-              <p className="text-[10px] font-black uppercase tracking-wide text-sky-950">
-                {useStripePayLinks ? t('invoice.createStripePayLink') : t('invoice.createPayLink')}
-              </p>
-              {useStripePayLinks && !isFullyPaid && stripeStatusKnown && !stripePaymentsReady && (
-                <p className="text-[10px] leading-relaxed text-violet-950">
-                  {t(stripeConnected ? 'invoice.stripeChargesOff' : 'invoice.stripeNotReady')}
-                </p>
-              )}
-              {!isFullyPaid && (
-                <button
-                  type="button"
-                  onClick={() => void handleCreatePayLink()}
-                  disabled={isCreatingPayLink || !savedDocumentId}
-                  className="w-full py-2.5 px-4 bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-sm transition-all flex items-center justify-center space-x-2"
-                  title={savedDocumentId ? undefined : t('invoice.saveFirstPayLink')}
-                >
-                  <DollarSign className="h-4 w-4" />
-                  <span>
-                    {isCreatingPayLink
-                      ? useStripePayLinks
-                        ? t(
-                            cardFeePilot
-                              ? 'invoice.creatingBankPayLink'
-                              : 'invoice.creatingStripePayLink'
-                          )
-                        : t('invoice.creatingPayLink')
-                      : payLinkMessage ||
-                        (savedDocumentId
-                          ? useStripePayLinks
-                            ? t(cardFeePilot ? 'invoice.copyBankPayLink' : 'invoice.createStripePayLink')
-                            : t('invoice.createPayLink')
-                          : t('invoice.saveFirstPayLink'))}
-                  </span>
-                </button>
-              )}
-              {tenantId && useStripePayLinks && !isFullyPaid && cardAllowed && (
-                <button
-                  type="button"
-                  onClick={() => void handleCreateCardPayLink()}
-                  disabled={isCreatingCardPayLink || !savedDocumentId}
-                  className="w-full py-2.5 px-4 bg-ink-700 hover:bg-ink-800 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-sm"
-                >
-                  <DollarSign className="h-4 w-4" />
-                  <span>
-                    {isCreatingCardPayLink
-                      ? t('invoice.creatingCardPayLink')
-                      : t('invoice.copyCardPayLink')}
-                  </span>
-                </button>
-              )}
-              {activePayLinkUrl && !isFullyPaid && (
-                <p className="text-[10px] text-sky-900 leading-relaxed break-all">
-                  {activePayLinkUrl}
-                </p>
-              )}
-              {!savedDocumentId && !isFullyPaid && (
-                <p className="text-[10px] font-semibold text-sky-900">{t('invoice.saveFirstPayLink')}</p>
-              )}
-            </div>
-          )}
-
           {documentType === 'invoice' && lifecycle && (
             <div
               className={`rounded-xl border px-3 py-2 text-[11px] font-bold ${
@@ -4647,8 +4584,68 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
               </div>
             )}
 
+            {tenantId && (useQboPayLinks || useStripePayLinks) && documentType === 'invoice' && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 p-2.5 space-y-2">
+                <p className="text-[10px] font-black uppercase tracking-wide text-sky-950">
+                  {useStripePayLinks ? t('invoice.createStripePayLink') : t('invoice.createPayLink')}
+                </p>
+                {useStripePayLinks && !isFullyPaid && stripeStatusKnown && !stripePaymentsReady && (
+                  <p className="text-[10px] leading-relaxed text-violet-950">
+                    {t(stripeConnected ? 'invoice.stripeChargesOff' : 'invoice.stripeNotReady')}
+                  </p>
+                )}
+                {!isFullyPaid && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCreatePayLink()}
+                    disabled={isCreatingPayLink || !savedDocumentId}
+                    className="w-full py-2.5 px-4 bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-sm transition-all flex items-center justify-center space-x-2"
+                    title={savedDocumentId ? undefined : t('invoice.saveFirstPayLink')}
+                  >
+                    <DollarSign className="h-4 w-4" />
+                    <span>
+                      {isCreatingPayLink
+                        ? useStripePayLinks
+                          ? t(
+                              cardFeePilot
+                                ? 'invoice.creatingBankPayLink'
+                                : 'invoice.creatingStripePayLink'
+                            )
+                          : t('invoice.creatingPayLink')
+                        : payLinkMessage ||
+                          (savedDocumentId
+                            ? useStripePayLinks
+                              ? t(cardFeePilot ? 'invoice.copyBankPayLink' : 'invoice.createStripePayLink')
+                              : t('invoice.createPayLink')
+                            : t('invoice.saveFirstPayLink'))}
+                    </span>
+                  </button>
+                )}
+                {tenantId && useStripePayLinks && !isFullyPaid && cardAllowed && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateCardPayLink()}
+                    disabled={isCreatingCardPayLink || !savedDocumentId}
+                    className="w-full py-2.5 px-4 bg-ink-700 hover:bg-ink-800 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-sm"
+                  >
+                    <DollarSign className="h-4 w-4" />
+                    <span>
+                      {isCreatingCardPayLink
+                        ? t('invoice.creatingCardPayLink')
+                        : t('invoice.copyCardPayLink')}
+                    </span>
+                  </button>
+                )}
+                {activePayLinkUrl && !isFullyPaid && (
+                  <p className="text-[10px] text-sky-900 leading-relaxed break-all">
+                    {activePayLinkUrl}
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Email Invoice Panel */}
-            <div className="border-t border-gray-200 pt-3">
+            <div>
               <button
                 type="button"
                 onClick={() => setShowEmailPanel(!showEmailPanel)}
@@ -4809,6 +4806,27 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
               )}
             </div>
 
+            {tenantId &&
+              documentType === 'invoice' &&
+              !isFullyPaid &&
+              (useQboPayLinks || useStripePayLinks || Boolean(paymentDocument?.qboInvoiceId)) && (
+              <button
+                type="button"
+                onClick={() => void handleRefreshPaymentStatus()}
+                disabled={isRefreshingPayment || !savedDocumentId}
+                className="w-full py-2.5 px-4 bg-white hover:bg-sky-50 text-sky-800 border border-sky-200 rounded-xl text-xs font-black shadow-sm transition-all flex items-center justify-center space-x-2 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${isRefreshingPayment ? 'animate-spin' : ''}`} />
+                <span>
+                  {isRefreshingPayment
+                    ? useStripePayLinks || paymentDocument?.stripeCheckoutSessionId
+                      ? t('invoice.checkingStripe')
+                      : t('invoice.checkingQbPayment')
+                    : t('invoice.refreshPayment')}
+                </span>
+              </button>
+            )}
+
             <button
               onClick={handleExportPdf}
               className="w-full py-2.5 px-4 bg-ink-800 hover:bg-ink-900 text-white rounded-xl text-xs font-black shadow-sm transition-all flex items-center justify-center space-x-2"
@@ -4851,27 +4869,6 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
               >
                 <Check className="h-4 w-4" />
                 <span>{t('invoice.markAsPaid')}</span>
-              </button>
-            )}
-
-            {tenantId &&
-              documentType === 'invoice' &&
-              !isFullyPaid &&
-              (useQboPayLinks || useStripePayLinks || Boolean(paymentDocument?.qboInvoiceId)) && (
-              <button
-                type="button"
-                onClick={() => void handleRefreshPaymentStatus()}
-                disabled={isRefreshingPayment || !savedDocumentId}
-                className="w-full py-2.5 px-4 bg-white hover:bg-sky-50 text-sky-800 border border-sky-200 rounded-xl text-xs font-black shadow-sm transition-all flex items-center justify-center space-x-2 disabled:opacity-50"
-              >
-                <RefreshCw className={`h-4 w-4 ${isRefreshingPayment ? 'animate-spin' : ''}`} />
-                <span>
-                  {isRefreshingPayment
-                    ? useStripePayLinks || paymentDocument?.stripeCheckoutSessionId
-                      ? t('invoice.checkingStripe')
-                      : t('invoice.checkingQbPayment')
-                    : t('invoice.refreshPayment')}
-                </span>
               </button>
             )}
 

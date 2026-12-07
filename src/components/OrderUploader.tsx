@@ -8,7 +8,6 @@ import {
   Users,
   Sprout,
   Plus,
-  DollarSign,
   ClipboardList,
   Search,
   Trash2,
@@ -36,7 +35,7 @@ import { AppPermissions } from '../lib/permissions';
 import { inferUploadMimeType, isAllowedOrderUploadMime } from '../lib/uploadMime';
 import { useSalesRepOptions } from '../lib/salesReps';
 import { InventoryPlantPicker } from './InventoryPlantPicker';
-import { ContainerWeight, Customer, InventoryPlant, PlantOrderItem, CustomerDocumentType } from '../types';
+import { ContainerWeight, Customer, InventoryPlant, PlantOrderItem } from '../types';
 import { usePlantDisplay } from '../lib/usePlantDisplay';
 import { useT } from '../lib/i18n';
 
@@ -46,8 +45,9 @@ interface OrderUploaderProps {
   tenantId: string;
   permissions: AppPermissions;
   onUploadSuccess: (orderId: string) => void;
-  onCreateDocument?: (orderId: string, type: CustomerDocumentType) => void;
   onEstimateSaved?: (customerId: string) => void;
+  /** Close the create-order window while an order is on screen. */
+  suspendComposer?: boolean;
 }
 
 interface ParsedOrderDraft {
@@ -113,8 +113,8 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
   tenantId,
   permissions,
   onUploadSuccess,
-  onCreateDocument,
-  onEstimateSaved
+  onEstimateSaved,
+  suspendComposer = false
 }) => {
   const t = useT();
   const dp = usePlantDisplay();
@@ -140,7 +140,6 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
   const [salesRep, setSalesRep] = useState('');
   const [directShip, setDirectShip] = useState(false);
   const [directShipDate, setDirectShipDate] = useState(() => toDateKey(new Date()));
-  const [savedOrderId, setSavedOrderId] = useState<string | null>(null);
   const [savedEstimateCustomerId, setSavedEstimateCustomerId] = useState<string | null>(null);
   const [inventoryPlants, setInventoryPlants] = useState<InventoryPlant[]>([]);
   const [linkedInventoryByItemId, setLinkedInventoryByItemId] = useState<
@@ -155,6 +154,10 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => subscribeToInventory(setInventoryPlants), []);
+
+  useEffect(() => {
+    if (suspendComposer) setComposerOpen(false);
+  }, [suspendComposer]);
 
   useEffect(() => {
     if (!pendingDraft || inventoryPlants.length === 0 || isManualDraft) return;
@@ -283,7 +286,6 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
 
   const startManualDraft = () => {
     setErrorMessage(null);
-    setSavedOrderId(null);
     setSavedEstimateCustomerId(null);
     setStatusMessage('');
     setLinkedInventoryByItemId({});
@@ -340,7 +342,6 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
     setSaving(false);
     setErrorMessage(null);
     resetDraftState();
-    setSavedOrderId(null);
     setSavedEstimateCustomerId(null);
 
     try {
@@ -820,7 +821,7 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
       }
 
       resetDraftState();
-      setSavedOrderId(orderId);
+      setComposerOpen(false);
       onUploadSuccess(orderId);
     } catch (err: any) {
       setErrorMessage(err?.message || 'Failed to save.');
@@ -933,7 +934,7 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
         loading.
       </p>
 
-      {!loading && !pendingDraft && !savedOrderId && !savedEstimateCustomerId && (
+      {!loading && !pendingDraft && !savedEstimateCustomerId && (
         <div className="space-y-3">
           <div className="flex rounded-xl bg-slate-100 border border-slate-200 p-1">
             <button
@@ -1100,52 +1101,6 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
             className="w-full px-3 py-2 rounded-lg border border-gray-200 text-xs font-bold text-gray-600 hover:bg-gray-50"
           >
             Done
-          </button>
-        </div>
-      )}
-
-      {savedOrderId && !loading && !pendingDraft && (
-        <div className="border border-ink-200 rounded-xl p-4 bg-ink-50/40 space-y-3">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-5 w-5 text-ink-700" />
-            <p className="text-sm font-bold text-gray-900">{t('upload.orderSaved')}</p>
-          </div>
-          <p className="text-xs text-gray-600 leading-relaxed">
-            Set line pricing and save as an estimate or invoice under the customer. You can email or
-            export a PDF from the next screen.
-          </p>
-          {permissions.canViewInvoices && onCreateDocument ? (
-            <div className="grid grid-cols-1 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onCreateDocument(savedOrderId, 'estimate');
-                  setSavedOrderId(null);
-                }}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-ink-300 text-ink-900 text-xs font-bold hover:bg-ink-50"
-              >
-                <FileText className="h-4 w-4" />
-                Create estimate (set pricing)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onCreateDocument(savedOrderId, 'invoice');
-                  setSavedOrderId(null);
-                }}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-ink-700 text-white text-xs font-bold hover:bg-ink-800"
-              >
-                <DollarSign className="h-4 w-4" />
-                Create invoice (set pricing)
-              </button>
-            </div>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => setSavedOrderId(null)}
-            className="w-full px-3 py-2 rounded-lg border border-gray-200 text-xs font-bold text-gray-600 hover:bg-gray-50"
-          >
-            Done — skip for now
           </button>
         </div>
       )}

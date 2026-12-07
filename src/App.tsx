@@ -1595,20 +1595,22 @@ function NurseryApp({
           activeTab !== 'tasks' &&
           activeTab !== 'retail' &&
           !isBuildingTruck && (
-          <div className="w-full lg:w-80 shrink-0 flex flex-col gap-6 order-first lg:order-last">
+          <div
+            className={`w-full lg:w-80 shrink-0 flex flex-col gap-6 order-first lg:order-last ${
+              showingOrderPanel ? 'hidden' : ''
+            }`}
+          >
             <OrderUploader
               containerWeights={containerWeights}
               customers={customers}
               tenantId={tenant.id}
               permissions={permissions}
+              suspendComposer={showingOrderPanel}
               onUploadSuccess={(newOrderId) => {
                 setSelectedOrderId(newOrderId);
                 setSelectedTruckId(null);
                 setIsEditingTruck(false);
                 setActiveTab('orders');
-              }}
-              onCreateDocument={(orderId, type) => {
-                setDocumentModal({ orderId, type });
               }}
               onEstimateSaved={(customerId) => {
                 setFocusCustomerId(customerId);

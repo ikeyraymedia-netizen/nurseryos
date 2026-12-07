@@ -62,6 +62,7 @@ import {
   invoiceNumberNeedsFreshAllocation,
   isEstimateDocumentNumber,
   listAllDocuments,
+  subscribeToCustomerDocuments,
   subscribeToDocument,
   updateDocumentLineCosts,
   resolveLineUnitCost
@@ -72,6 +73,7 @@ import {
   defaultLineUnitPrice,
   inventoryListPriceForPlant
 } from '../lib/pricing';
+import { applyCreditMemoToInvoice, creditAppliedAmount, creditMemoRemaining } from '../lib/creditApplication';
 import { DEFAULT_VENDORS } from '../data/vendors';
 import { subscribeToVendors } from '../lib/vendors';
 import { subscribeToInventory } from '../lib/inventory';
@@ -293,6 +295,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const [showMarkPaid, setShowMarkPaid] = useState(false);
   const [showEditPayment, setShowEditPayment] = useState(false);
   const [markingPaidBusy, setMarkingPaidBusy] = useState(false);
+  const [customerCreditDocs, setCustomerCreditDocs] = useState<CustomerDocument[]>([]);
+  const [applyingCreditId, setApplyingCreditId] = useState<string | null>(null);
+  const [creditApplyNote, setCreditApplyNote] = useState('');
   /** When opened without existingDocument (e.g. from trucks), load saved invoice for payment status. */
   const [fetchedDocument, setFetchedDocument] = useState<CustomerDocument | null>(null);
   /** Live Firestore copy — updates Paid status without manual refresh. */
@@ -766,6 +771,20 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       }
     });
   }, [isOpen, savedDocumentId]);
+
+  useEffect(() => {
+    if (!isOpen || documentType !== 'invoice') {
+      setCustomerCreditDocs([]);
+      return;
+    }
+    const customerId =
+      liveDocument?.customerId || existingDocument?.customerId || customer?.id || '';
+    if (!customerId) {
+      setCustomerCreditDocs([]);
+      return;
+    }
+    return subscribeToCustomerDocuments(customerId, setCustomerCreditDocs);
+  }, [isOpen, documentType, liveDocument?.customerId, existingDocument?.customerId, customer?.id]);
 
   // Handle default due date auto-calculation when date or terms change
   useEffect(() => {
@@ -1426,9 +1445,11 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         : paymentStatus === 'paid'
           ? paymentDocument?.grandTotal ?? grandTotal
           : 0;
+  const creditApplied =
+    documentType === 'invoice' ? creditAppliedAmount(paymentDocument || {}) : 0;
   const balanceDue =
     documentType === 'invoice'
-      ? Math.max(0, Number((grandTotal - amountPaid).toFixed(2)))
+      ? Math.max(0, Number((grandTotal - amountPaid - creditApplied).toFixed(2)))
       : grandTotal;
   const invoiceCardFeePercent = normalizeCardFeePercent(cardFeePercent);
   const cardAllowed =
@@ -1439,7 +1460,39 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     ? cardFeeCents(Math.round(Math.max(0, balanceDue) * 100), invoiceCardFeePercent || 0) / 100
     : 0;
   const cardPayTotal = Number((balanceDue + cardFeeAmount).toFixed(2));
-  const isFullyPaid = documentType === 'invoice' && balanceDue < 0.009 && amountPaid > 0.009;
+  const isFullyPaid =
+    documentType === 'invoice' && balanceDue < 0.009 && (amountPaid > 0.009 || creditApplied > 0.009);
+  const openCreditMemos =
+    documentType === 'invoice'
+      ? customerCreditDocs.filter(
+          (doc) => doc.type === 'credit_memo' && doc.id !== savedDocumentId && creditMemoRemaining(doc) > 0.009
+        )
+      : [];
+  const applyCreditToInvoice = async (credit: CustomerDocument) => {
+    if (!tenantId || !savedDocumentId) {
+      alert(t('invoice.saveInvoiceFirst'));
+      return;
+    }
+    setApplyingCreditId(credit.id);
+    setCreditApplyNote('');
+    try {
+      const result = await applyCreditMemoToInvoice({
+        tenantId,
+        invoiceId: savedDocumentId,
+        creditMemoId: credit.id
+      });
+      setCreditApplyNote(
+        t('invoice.applyCreditDone', {
+          amount: result.amount.toFixed(2),
+          number: result.creditMemoNumber || credit.documentNumber
+        })
+      );
+    } catch (err: any) {
+      alert(err?.message || t('invoice.markPaidFailed'));
+    } finally {
+      setApplyingCreditId(null);
+    }
+  };
   const statusDocument = paymentDocument
     ? {
         ...paymentDocument,
@@ -1643,15 +1696,19 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               <td style="padding: 4px 0; color: #475569;">${salesTaxLabel}:</td>
               <td style="padding: 4px 0; text-align: right; font-weight: bold; color: #0f172a;">$${salesTax.toFixed(2)}</td>
             </tr>` : ''}
-            ${documentType === 'invoice' && amountPaid > 0.009 ? `
+            ${documentType === 'invoice' && (amountPaid > 0.009 || creditApplied > 0.009) ? `
             <tr>
               <td style="padding: 4px 0; color: #475569;">Invoice Total:</td>
               <td style="padding: 4px 0; text-align: right; font-weight: bold; color: #0f172a;">$${grandTotal.toFixed(2)}</td>
             </tr>
-            <tr>
+            ${amountPaid > 0.009 ? `<tr>
               <td style="padding: 4px 0; color: #047857;">Amount Paid:</td>
               <td style="padding: 4px 0; text-align: right; font-weight: bold; color: #047857;">$${amountPaid.toFixed(2)}</td>
             </tr>` : ''}
+            ${creditApplied > 0.009 ? `<tr>
+              <td style="padding: 4px 0; color: #9f1239;">Credit Applied:</td>
+              <td style="padding: 4px 0; text-align: right; font-weight: bold; color: #9f1239;">-$${creditApplied.toFixed(2)}</td>
+            </tr>` : ''}` : ''}
             <tr style="border-top: 1px solid #cbd5e1;">
               <td style="padding: 10px 0 0 0; font-size: 15px; font-weight: bold; color: #0e7490; text-transform: uppercase;">${
                 documentType === 'estimate'
@@ -1805,8 +1862,12 @@ ${
         ? `ESTIMATE TOTAL (USD): $${grandTotal.toFixed(2)}`
         : isCreditMemo
           ? `CREDIT AMOUNT (USD): $${grandTotal.toFixed(2)}`
-          : amountPaid > 0.009
-            ? `INVOICE TOTAL (USD): $${grandTotal.toFixed(2)}\nAmount Paid: $${amountPaid.toFixed(2)}\nBALANCE DUE (USD): $${balanceDue.toFixed(2)}`
+          : amountPaid > 0.009 || creditApplied > 0.009
+            ? `INVOICE TOTAL (USD): $${grandTotal.toFixed(2)}\n${
+                amountPaid > 0.009 ? `Amount Paid: $${amountPaid.toFixed(2)}\n` : ''
+              }${
+                creditApplied > 0.009 ? `Credit Applied: -$${creditApplied.toFixed(2)}\n` : ''
+              }BALANCE DUE (USD): $${balanceDue.toFixed(2)}`
             : `BALANCE DUE (USD): $${balanceDue.toFixed(2)}`
     }
 
@@ -3703,10 +3764,13 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
       pdf.setLineWidth(1);
       pdf.line(labelX, y - 4, rightX, y - 4);
       y += 8;
-      if (documentType === 'invoice' && amountPaid > 0.009) {
+      if (documentType === 'invoice' && (amountPaid > 0.009 || creditApplied > 0.009)) {
         writeTotal(t('invoice.invoiceTotalLabel'), money(grandTotal), true, false);
-        writeTotal(t('invoice.amountPaid'), money(amountPaid), true, false);
-        writeTotal(t('invoice.balanceDue'), money(0), true, true);
+        if (amountPaid > 0.009) writeTotal(t('invoice.amountPaid'), money(amountPaid), true, false);
+        if (creditApplied > 0.009) {
+          writeTotal(t('invoice.creditApplied'), `-${money(creditApplied)}`, true, false);
+        }
+        writeTotal(t('invoice.balanceDue'), money(balanceDue), true, true);
       } else {
         writeTotal(totalLabel, money(balanceDue), true, true);
       }
@@ -4851,6 +4915,40 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                 <Check className="h-4 w-4" />
                 <span>{t('invoice.editPayment')}</span>
               </button>
+            )}
+
+            {documentType === 'invoice' && savedDocumentId && openCreditMemos.length > 0 && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 space-y-2 text-left">
+                <p className="text-[11px] font-black uppercase tracking-wide text-rose-900">
+                  {t('invoice.applyCreditTitle')}
+                </p>
+                {openCreditMemos.map((credit) => {
+                  const left = creditMemoRemaining(credit);
+                  const busy = applyingCreditId === credit.id;
+                  return (
+                    <button
+                      key={credit.id}
+                      type="button"
+                      disabled={Boolean(applyingCreditId)}
+                      onClick={() => void applyCreditToInvoice(credit)}
+                      className="w-full rounded-lg border border-rose-200 bg-white px-3 py-2 text-left text-xs font-bold text-rose-950 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      <span className="block">
+                        {t('invoice.creditLeft', {
+                          number: credit.documentNumber,
+                          amount: left.toFixed(2)
+                        })}
+                      </span>
+                      <span className="block font-semibold text-rose-800">
+                        {busy ? t('invoice.applyCreditWorking') : t('invoice.applyCredit')}
+                      </span>
+                    </button>
+                  );
+                })}
+                {creditApplyNote && (
+                  <p className="text-[11px] font-semibold text-rose-900">{creditApplyNote}</p>
+                )}
+              </div>
             )}
 
             {documentType === 'invoice' && !isFullyPaid && (
@@ -6298,16 +6396,24 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                   )}
 
                   {/* Grand Total / Balance Due */}
-                  {documentType === 'invoice' && amountPaid > 0.009 && (
+                  {documentType === 'invoice' && (amountPaid > 0.009 || creditApplied > 0.009) && (
                     <>
                       <div className="flex justify-between py-1 border-b border-gray-150">
                         <span className="text-gray-500 font-medium">Invoice Total:</span>
                         <span className="font-bold text-gray-950">${grandTotal.toFixed(2)}</span>
                       </div>
-                      <div className="flex justify-between py-1 border-b border-gray-150 text-emerald-700">
-                        <span className="font-medium">Amount Paid:</span>
-                        <span className="font-bold">${amountPaid.toFixed(2)}</span>
-                      </div>
+                      {amountPaid > 0.009 && (
+                        <div className="flex justify-between py-1 border-b border-gray-150 text-emerald-700">
+                          <span className="font-medium">Amount Paid:</span>
+                          <span className="font-bold">${amountPaid.toFixed(2)}</span>
+                        </div>
+                      )}
+                      {creditApplied > 0.009 && (
+                        <div className="flex justify-between py-1 border-b border-gray-150 text-rose-800">
+                          <span className="font-medium">{t('invoice.creditApplied')}:</span>
+                          <span className="font-bold">-${creditApplied.toFixed(2)}</span>
+                        </div>
+                      )}
                     </>
                   )}
                   <div className="flex justify-between py-2 border-b-4 border-double border-ink-800 bg-ink-50/35 p-1.5 rounded-lg">

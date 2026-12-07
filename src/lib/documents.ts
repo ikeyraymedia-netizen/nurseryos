@@ -20,6 +20,7 @@ import { deleteLinkedQuickbooksDocument, fetchHighestQuickbooksDocNumber } from 
 import { archiveDocument } from './restoreBin';
 import { notifyPushEvent } from './pushNotifications';
 import { applyManualInvoicePayment, setRecordedInvoicePayment } from './manualPayment';
+import { creditAppliedAmount } from './creditApplication';
 
 let activeTenantId: string | null = null;
 
@@ -250,12 +251,16 @@ export function invoiceAmountPaid(
   return 0;
 }
 
-/** What is still owed. A payment that covers the current total leaves this at zero. */
+/** What is still owed. Cash and credit memos placed on the invoice both reduce this. */
 export function invoiceBalanceDue(
-  doc: Pick<CustomerDocument, 'type' | 'paymentStatus' | 'stripePaidAmountCents' | 'grandTotal'>
+  doc: Pick<
+    CustomerDocument,
+    'type' | 'paymentStatus' | 'stripePaidAmountCents' | 'grandTotal' | 'creditApplications'
+  >
 ): number {
   if (doc.type !== 'invoice') return Math.max(0, Number(doc.grandTotal) || 0);
-  return Math.max(0, Number(((Number(doc.grandTotal) || 0) - invoiceAmountPaid(doc)).toFixed(2)));
+  const covered = invoiceAmountPaid(doc) + creditAppliedAmount(doc);
+  return Math.max(0, Number(((Number(doc.grandTotal) || 0) - covered).toFixed(2)));
 }
 
 /**
@@ -271,21 +276,23 @@ export function paymentFieldsAfterInvoiceTotal(
   overpaidAmount: number;
 } | null {
   if (doc.type !== 'invoice') return null;
-  const paid = invoiceAmountPaid(doc);
-  if (paid <= 0.009 && doc.paymentStatus !== 'paid') return null;
-  const paidCents = Math.round(paid * 100);
+  const cash = invoiceAmountPaid(doc);
+  const covered = cash + creditAppliedAmount(doc);
+  if (covered <= 0.009 && doc.paymentStatus !== 'paid') return null;
+  const cashCents = Math.round(cash * 100);
+  const coveredCents = Math.round(covered * 100);
   const newCents = Math.round((Number(newGrandTotal) || 0) * 100);
-  if (newCents <= paidCents) {
-    const over = (paidCents - newCents) / 100;
+  if (newCents <= coveredCents) {
+    const over = (cashCents - newCents) / 100;
     return {
       paymentStatus: 'paid',
-      stripePaidAmountCents: paidCents,
+      stripePaidAmountCents: cashCents,
       overpaidAmount: over > 0.009 ? Number(over.toFixed(2)) : 0
     };
   }
   return {
     paymentStatus: 'unpaid',
-    stripePaidAmountCents: paidCents,
+    stripePaidAmountCents: cashCents,
     overpaidAmount: 0
   };
 }

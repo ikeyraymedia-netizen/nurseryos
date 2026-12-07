@@ -1085,6 +1085,12 @@ const extra = {
     paymentReceivedBalance:
       'Se recibió un pago de ${{paid}}. El saldo pendiente es ${{balance}}.',
     markAsPaid: 'Marcar como pagado',
+    applyCreditTitle: 'Notas de crédito',
+    applyCredit: 'Aplicar a esta factura',
+    applyCreditWorking: 'Aplicando…',
+    applyCreditDone: 'Se aplicaron ${{amount}} de {{number}} a esta factura.',
+    creditApplied: 'Crédito aplicado',
+    creditLeft: '{{number}} · ${{amount}} disponible',
     markPaidFailed: 'No se pudo marcar la factura como pagada.',
     editPayment: 'Editar pago',
     savePayment: 'Guardar pago',

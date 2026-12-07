@@ -1,4 +1,5 @@
 import { Customer, CustomerDocument } from '../types';
+import { creditMemoRemaining } from './creditApplication';
 import { invoiceBalanceDue } from './documents';
 
 export type StatementLineKind = 'invoice' | 'credit_memo';
@@ -91,7 +92,8 @@ export function buildCustomerStatementModel(params: {
 
   for (const doc of params.documents) {
     if (doc.type === 'credit_memo') {
-      const amount = Math.abs(doc.grandTotal || 0);
+      const amount = creditMemoRemaining(doc);
+      if (amount <= 0.009) continue;
       creditsTotal += amount;
       lines.push({
         id: doc.id,

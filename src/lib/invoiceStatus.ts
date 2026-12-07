@@ -1,4 +1,5 @@
 import { CustomerDocument } from '../types';
+import { creditAppliedAmount } from './creditApplication';
 import { invoiceAmountPaid, invoiceBalanceDue } from './documents';
 
 export type InvoiceLifecycle =
@@ -12,13 +13,19 @@ export type InvoiceLifecycle =
 
 type InvoiceStatusDoc = Pick<
   CustomerDocument,
-  'type' | 'paymentStatus' | 'stripePaidAmountCents' | 'grandTotal' | 'viewedAt' | 'emailSentAt'
+  | 'type'
+  | 'paymentStatus'
+  | 'stripePaidAmountCents'
+  | 'grandTotal'
+  | 'viewedAt'
+  | 'emailSentAt'
+  | 'creditApplications'
 >;
 
 /** One status for an invoice: paid, processing, viewed, sent, or still unpaid. */
 export function invoiceLifecycle(doc: InvoiceStatusDoc): InvoiceLifecycle | null {
   if (doc.type !== 'invoice') return null;
-  const paid = invoiceAmountPaid(doc);
+  const paid = invoiceAmountPaid(doc) + creditAppliedAmount(doc);
   const balance = invoiceBalanceDue(doc);
   if (doc.paymentStatus === 'paid' || (paid > 0.009 && balance < 0.009)) return 'paid';
   if (doc.paymentStatus === 'pending') return 'processing';

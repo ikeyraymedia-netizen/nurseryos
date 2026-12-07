@@ -66,3 +66,48 @@ test('a statement puts a pay link on each open invoice', () => {
   assert.doesNotMatch(html, /should-not-appear/);
   assert.match(text, /pays that invoice only/);
 });
+
+test('a credit already placed on an invoice is not counted again on the statement', () => {
+  const model = buildCustomerStatementModel({
+    customer: customer(),
+    documents: [
+      invoice({
+        id: 'inv-1',
+        documentNumber: '4001',
+        grandTotal: 100,
+        creditApplications: [
+          {
+            id: 'app-1',
+            creditMemoId: 'credit-1',
+            creditMemoNumber: 'CM-1',
+            invoiceId: 'inv-1',
+            invoiceNumber: '4001',
+            amount: 40,
+            appliedAt: '2026-12-02T00:00:00.000Z'
+          }
+        ]
+      }),
+      invoice({
+        id: 'credit-1',
+        type: 'credit_memo',
+        documentNumber: 'CM-1',
+        grandTotal: 40,
+        creditApplications: [
+          {
+            id: 'app-1',
+            creditMemoId: 'credit-1',
+            creditMemoNumber: 'CM-1',
+            invoiceId: 'inv-1',
+            invoiceNumber: '4001',
+            amount: 40,
+            appliedAt: '2026-12-02T00:00:00.000Z'
+          }
+        ]
+      })
+    ]
+  });
+  assert.equal(model.creditsTotal, 0);
+  assert.equal(model.lines.some((line) => line.id === 'credit-1'), false);
+  const invoiceLine = model.lines.find((line) => line.id === 'inv-1');
+  assert.equal(invoiceLine?.amount, 60);
+});

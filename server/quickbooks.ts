@@ -3100,6 +3100,266 @@ function startQboPaymentSyncTimer() {
   setInterval(() => void syncAllTenantsQboPayments(), QBO_PAYMENT_SYNC_INTERVAL_MS);
 }
 
+function roundCreditMoney(amount: unknown): number {
+  return Math.round((Number(amount) || 0) * 100) / 100;
+}
+
+function creditApplicationRows(data: any): any[] {
+  return Array.isArray(data?.creditApplications) ? data.creditApplications : [];
+}
+
+function creditAppliedOnDoc(data: any): number {
+  return roundCreditMoney(
+    creditApplicationRows(data).reduce((sum, row) => sum + (Number(row?.amount) || 0), 0)
+  );
+}
+
+/** Cash already recorded. A stored cent amount stays cash even when it is zero. */
+function invoiceCashOnDoc(data: any): number {
+  if (typeof data?.stripePaidAmountCents === 'number' && Number.isFinite(data.stripePaidAmountCents)) {
+    return roundCreditMoney(data.stripePaidAmountCents / 100);
+  }
+  if (String(data?.paymentStatus || '') === 'paid') return roundCreditMoney(data?.grandTotal);
+  return 0;
+}
+
+/**
+ * Put a credit memo on an invoice. Both records share the same application.
+ * When QuickBooks is connected, a $0 payment links the credit memo and the invoice.
+ * If that payment fails, the local application is removed so it can be tried again.
+ */
+async function applyCreditMemoToInvoiceInternal(
+  tenantId: string,
+  invoiceId: string,
+  creditMemoId: string,
+  uid: string
+): Promise<{
+  amount: number;
+  creditMemoNumber: string;
+  invoiceNumber: string;
+  qboPaymentId: string | null;
+}> {
+  if (!invoiceId || !creditMemoId || invoiceId === creditMemoId) {
+    throw Object.assign(new Error('Choose a credit memo and an invoice.'), { status: 400 });
+  }
+  const db = getAdminDb();
+  const invoiceRef = db.doc(`tenants/${tenantId}/documents/${invoiceId}`);
+  const creditRef = db.doc(`tenants/${tenantId}/documents/${creditMemoId}`);
+
+  const loadPair = async () => {
+    const [invoiceSnap, creditSnap] = await Promise.all([invoiceRef.get(), creditRef.get()]);
+    if (!invoiceSnap.exists || !creditSnap.exists) {
+      throw Object.assign(new Error('Invoice or credit memo was not found.'), { status: 404 });
+    }
+    return { invoice: invoiceSnap.data() || {}, credit: creditSnap.data() || {} };
+  };
+
+  let { invoice, credit } = await loadPair();
+  if (invoice.type !== 'invoice' || credit.type !== 'credit_memo') {
+    throw Object.assign(new Error('Apply a credit memo to an invoice.'), { status: 400 });
+  }
+  if (String(invoice.customerId || '') !== String(credit.customerId || '')) {
+    throw Object.assign(new Error('That credit memo belongs to a different customer.'), { status: 400 });
+  }
+
+  let integration: QbIntegration | null = null;
+  try {
+    integration = await loadIntegration(tenantId);
+  } catch {
+    integration = null;
+  }
+  const qboConnected = Boolean(integration?.realmId);
+
+  if (qboConnected) {
+    if (!String(invoice.qboInvoiceId || '').trim()) {
+      await pushDocumentToQboInternal(tenantId, invoiceId, uid);
+    }
+    if (!String(credit.qboInvoiceId || '').trim()) {
+      await pushDocumentToQboInternal(tenantId, creditMemoId, uid);
+    }
+    ({ invoice, credit } = await loadPair());
+  }
+
+  const invoiceNumber = String(invoice.documentNumber || invoiceId);
+  const creditMemoNumber = String(credit.documentNumber || creditMemoId);
+  const balance = roundCreditMoney(
+    Math.max(0, roundCreditMoney(invoice.grandTotal) - invoiceCashOnDoc(invoice) - creditAppliedOnDoc(invoice))
+  );
+  const remaining = roundCreditMoney(
+    Math.max(0, Math.abs(roundCreditMoney(credit.grandTotal)) - creditAppliedOnDoc(credit))
+  );
+  const amount = roundCreditMoney(Math.min(balance, remaining));
+  if (amount <= 0.009) {
+    const already = creditApplicationRows(invoice).find(
+      (row) => String(row?.creditMemoId || '') === creditMemoId
+    );
+    if (already) {
+      return {
+        amount: roundCreditMoney(already.amount),
+        creditMemoNumber,
+        invoiceNumber,
+        qboPaymentId: already.qboPaymentId ? String(already.qboPaymentId) : null
+      };
+    }
+    throw Object.assign(new Error('This credit memo has nothing left to apply to the invoice.'), {
+      status: 400
+    });
+  }
+
+  const invoiceQboId = String(invoice.qboInvoiceId || '').trim();
+  const creditQboId = String(credit.qboInvoiceId || '').trim();
+  if (qboConnected && (!invoiceQboId || !creditQboId)) {
+    throw Object.assign(
+      new Error('Push the invoice and the credit memo to QuickBooks before applying the credit.'),
+      { status: 400 }
+    );
+  }
+
+  const appliedAt = new Date().toISOString();
+  const applicationId = `credapp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const application = {
+    id: applicationId,
+    creditMemoId,
+    creditMemoNumber,
+    invoiceId,
+    invoiceNumber,
+    amount,
+    appliedAt,
+    qboPaymentId: null as string | null
+  };
+
+  const writeApplication = async (qboPaymentId: string | null) => {
+    const row = { ...application, qboPaymentId };
+    await db.runTransaction(async (tx) => {
+      const invoiceSnap = await tx.get(invoiceRef);
+      const creditSnap = await tx.get(creditRef);
+      const freshInvoice = invoiceSnap.data() || {};
+      const freshCredit = creditSnap.data() || {};
+      const freshBalance = roundCreditMoney(
+        Math.max(
+          0,
+          roundCreditMoney(freshInvoice.grandTotal) -
+            invoiceCashOnDoc(freshInvoice) -
+            creditAppliedOnDoc(freshInvoice)
+        )
+      );
+      const freshRemaining = roundCreditMoney(
+        Math.max(0, Math.abs(roundCreditMoney(freshCredit.grandTotal)) - creditAppliedOnDoc(freshCredit))
+      );
+      if (freshBalance + 0.009 < amount || freshRemaining + 0.009 < amount) {
+        throw Object.assign(new Error('That credit was already applied. Refresh and try again.'), {
+          status: 409
+        });
+      }
+      const cash = invoiceCashOnDoc(freshInvoice);
+      const nextBalance = roundCreditMoney(
+        roundCreditMoney(freshInvoice.grandTotal) - cash - creditAppliedOnDoc(freshInvoice) - amount
+      );
+      const invoicePatch: Record<string, unknown> = {
+        creditApplications: [...creditApplicationRows(freshInvoice), row],
+        updatedAt: appliedAt
+      };
+      if (nextBalance <= 0.009) {
+        invoicePatch.paymentStatus = 'paid';
+        if (typeof freshInvoice.stripePaidAmountCents !== 'number') {
+          invoicePatch.stripePaidAmountCents = Math.round(cash * 100);
+        }
+        if (!freshInvoice.paidAt) invoicePatch.paidAt = appliedAt;
+      }
+      const creditPatch: Record<string, unknown> = {
+        creditApplications: [...creditApplicationRows(freshCredit), row],
+        updatedAt: appliedAt
+      };
+      if (!String(freshCredit.referencedInvoiceNumber || '').trim()) {
+        creditPatch.referencedInvoiceNumber = invoiceNumber;
+      }
+      tx.set(invoiceRef, invoicePatch, { merge: true });
+      tx.set(creditRef, creditPatch, { merge: true });
+    });
+  };
+
+  const removeApplication = async () => {
+    await db.runTransaction(async (tx) => {
+      const invoiceSnap = await tx.get(invoiceRef);
+      const creditSnap = await tx.get(creditRef);
+      const freshInvoice = invoiceSnap.data() || {};
+      const freshCredit = creditSnap.data() || {};
+      const invoiceRows = creditApplicationRows(freshInvoice).filter((row) => row?.id !== applicationId);
+      const creditRows = creditApplicationRows(freshCredit).filter((row) => row?.id !== applicationId);
+      const cash = invoiceCashOnDoc({ ...freshInvoice, creditApplications: invoiceRows });
+      const stillCovered = roundCreditMoney(
+        roundCreditMoney(freshInvoice.grandTotal) - cash - creditAppliedOnDoc({ creditApplications: invoiceRows })
+      );
+      const invoicePatch: Record<string, unknown> = {
+        creditApplications: invoiceRows,
+        updatedAt: new Date().toISOString()
+      };
+      if (stillCovered > 0.009 && freshInvoice.paymentStatus === 'paid') {
+        invoicePatch.paymentStatus = 'unpaid';
+        if (cash <= 0.009) {
+          invoicePatch.paidAt = null;
+          invoicePatch.stripePaidAmountCents = 0;
+        }
+      }
+      tx.set(invoiceRef, invoicePatch, { merge: true });
+      tx.set(
+        creditRef,
+        { creditApplications: creditRows, updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+    });
+  };
+
+  await writeApplication(null);
+
+  let qboPaymentId: string | null = null;
+  if (qboConnected) {
+    try {
+      const invRes = await qboRequest<any>(
+        tenantId,
+        'GET',
+        `/invoice/${invoiceQboId}?minorversion=65`
+      );
+      const customerRef = String(invRes?.Invoice?.CustomerRef?.value || '').trim();
+      if (!customerRef) {
+        throw Object.assign(new Error('QuickBooks invoice is missing a customer.'), { status: 400 });
+      }
+      const created = await qboRequest<any>(tenantId, 'POST', '/payment?minorversion=65', {
+        CustomerRef: { value: customerRef },
+        TotalAmt: 0,
+        PrivateNote: `Credit memo ${creditMemoNumber} applied to invoice ${invoiceNumber}`,
+        Line: [
+          { Amount: amount, LinkedTxn: [{ TxnId: invoiceQboId, TxnType: 'Invoice' }] },
+          { Amount: amount, LinkedTxn: [{ TxnId: creditQboId, TxnType: 'CreditMemo' }] }
+        ]
+      });
+      qboPaymentId = created?.Payment?.Id ? String(created.Payment.Id) : null;
+      if (qboPaymentId) {
+        const stamp = (rows: any[]) =>
+          rows.map((row) => (row?.id === applicationId ? { ...row, qboPaymentId } : row));
+        const [invoiceSnap, creditSnap] = await Promise.all([invoiceRef.get(), creditRef.get()]);
+        await invoiceRef.set(
+          { creditApplications: stamp(creditApplicationRows(invoiceSnap.data() || {})), updatedAt: new Date().toISOString() },
+          { merge: true }
+        );
+        await creditRef.set(
+          { creditApplications: stamp(creditApplicationRows(creditSnap.data() || {})), updatedAt: new Date().toISOString() },
+          { merge: true }
+        );
+      }
+    } catch (err) {
+      try {
+        await removeApplication();
+      } catch (rollbackErr: any) {
+        console.warn('[quickbooks] credit apply rollback failed', rollbackErr?.message || rollbackErr);
+      }
+      throw err;
+    }
+  }
+
+  return { amount, creditMemoNumber, invoiceNumber, qboPaymentId };
+}
+
 export function registerQuickbooksRoutes(app: Express) {
   startQboPaymentSyncTimer();
 
@@ -3583,6 +3843,22 @@ export function registerQuickbooksRoutes(app: Express) {
         success: true,
         ...result
       });
+    })
+  );
+
+  /** Apply a credit memo onto one invoice, and link them in QuickBooks when connected. */
+  app.post('/api/quickbooks/apply-credit', (req, res) =>
+    withAuth(req, res, async (uid) => {
+      const tenantId = String(req.body?.tenantId || '').trim();
+      const invoiceId = String(req.body?.invoiceId || '').trim();
+      const creditMemoId = String(req.body?.creditMemoId || '').trim();
+      if (!tenantId || !invoiceId || !creditMemoId) {
+        res.status(400).json({ error: 'tenantId, invoiceId, and creditMemoId are required.' });
+        return;
+      }
+      await assertCanPushInvoice(tenantId, uid);
+      const result = await applyCreditMemoToInvoiceInternal(tenantId, invoiceId, creditMemoId, uid);
+      res.json({ success: true, ...result });
     })
   );
 

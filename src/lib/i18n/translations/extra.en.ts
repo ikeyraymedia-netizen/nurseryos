@@ -1072,6 +1072,12 @@ const extra = {
     paymentReceivedBalance:
       'A payment of ${{paid}} was received. Balance due is ${{balance}}.',
     markAsPaid: 'Mark as paid',
+    applyCreditTitle: 'Credit memos',
+    applyCredit: 'Apply to this invoice',
+    applyCreditWorking: 'Applying…',
+    applyCreditDone: 'Applied ${{amount}} from {{number}} to this invoice.',
+    creditApplied: 'Credit applied',
+    creditLeft: '{{number}} · ${{amount}} left',
     markPaidFailed: 'Could not mark invoice as paid.',
     editPayment: 'Edit payment',
     savePayment: 'Save payment',

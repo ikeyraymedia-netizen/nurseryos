@@ -254,6 +254,18 @@ export interface CustomerDocumentLineItem {
   inventoryItemId?: string;
 }
 
+/** One credit memo amount placed on one invoice. */
+export interface CreditApplication {
+  id: string;
+  creditMemoId: string;
+  creditMemoNumber: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  amount: number;
+  appliedAt: string;
+  qboPaymentId?: string | null;
+}
+
 /** Estimate, invoice, or credit memo saved under a customer record. */
 export interface CustomerDocument {
   id: string;
@@ -268,6 +280,8 @@ export interface CustomerDocument {
   poNumber?: string; // Customer purchase order number
   /** Invoice number this credit memo applies to (credit memos). */
   referencedInvoiceNumber?: string;
+  /** Credit memo amounts placed directly on an invoice, or the invoices a credit has been placed on. */
+  creditApplications?: CreditApplication[];
   paymentTerms?: string;
   taxRate?: number;
   /** Fixed sales tax in dollars; when set it overrides taxRate. */

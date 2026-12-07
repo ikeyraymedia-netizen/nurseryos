@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import type { Express, Request, Response } from 'express';
 import express from 'express';
+import type { DocumentReference } from 'firebase-admin/firestore';
 import Stripe from 'stripe';
 import {
   getAdminDb,
@@ -10,6 +11,7 @@ import {
   verifyFirebaseIdToken
 } from './firebaseAdmin';
 import { cardFeeCents, cardFeePilotTenant, normalizeCardFeePercent } from '../src/lib/cardFee';
+import { coveredInvoiceCents, decideStripeInvoicePayment } from '../src/lib/stripeDuplicatePayment';
 
 interface StripeIntegration {
   provider: 'stripe';
@@ -458,6 +460,123 @@ function checkoutAmountMeta(session: Stripe.Checkout.Session): {
   };
 }
 
+function checkoutSessionIdsFromDoc(data: Record<string, any>): string[] {
+  const listed = Array.isArray(data.stripeIssuedSessionIds)
+    ? data.stripeIssuedSessionIds.map(String)
+    : [];
+  return [
+    ...new Set(
+      [String(data.stripeCheckoutSessionId || ''), String(data.stripeCardCheckoutSessionId || ''), ...listed]
+        .map((id) => id.trim())
+        .filter(Boolean)
+    )
+  ];
+}
+
+async function findOpenCheckout(
+  accountId: string,
+  sessionIds: string[],
+  expectedCents: number
+): Promise<{ id: string; url: string } | null> {
+  const stripe = getStripe();
+  const seen = new Set<string>();
+  for (const raw of sessionIds) {
+    const id = raw.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    try {
+      const existing = await stripe.checkout.sessions.retrieve(id, { stripeAccount: accountId });
+      if (
+        existing.status === 'open' &&
+        existing.url &&
+        existing.amount_total === expectedCents &&
+        String(existing.success_url || '').includes('/return')
+      ) {
+        return { id: existing.id, url: existing.url };
+      }
+    } catch (err) {
+      console.warn('[stripe] could not reuse pay link', id, err instanceof Error ? err.message : err);
+    }
+  }
+  return null;
+}
+
+async function lockCheckoutCreate(docRef: DocumentReference): Promise<string[]> {
+  const now = Date.now();
+  return getAdminDb().runTransaction(async (tx) => {
+    const snap = await tx.get(docRef);
+    const data = snap.data() || {};
+    const until = Number(data.stripeCheckoutLockUntil || 0);
+    if (until > now) {
+      throw Object.assign(
+        new Error('A payment page is already opening. Wait a moment and use the same link again.'),
+        { status: 409 }
+      );
+    }
+    tx.set(docRef, { stripeCheckoutLockUntil: now + 20_000 }, { merge: true });
+    return checkoutSessionIdsFromDoc(data);
+  });
+}
+
+async function expireCheckoutSessions(accountId: string, sessionIds: string[], keepId?: string) {
+  if (!accountId) return;
+  const stripe = getStripe();
+  for (const id of [...new Set(sessionIds.map((sessionId) => sessionId.trim()).filter(Boolean))]) {
+    if (id === keepId) continue;
+    try {
+      await stripe.checkout.sessions.expire(id, {}, { stripeAccount: accountId });
+    } catch (err) {
+      console.warn('[stripe] could not expire pay link', id, err instanceof Error ? err.message : err);
+    }
+  }
+}
+
+async function refundDuplicateCharge(params: {
+  tenantId: string;
+  documentId: string;
+  paymentIntentId?: string;
+  connectedAccountId: string;
+}) {
+  const ref = getAdminDb().doc(`tenants/${params.tenantId}/documents/${params.documentId}`);
+  if (!params.paymentIntentId || !params.connectedAccountId) {
+    console.error('[stripe] duplicate payment is missing a refund target', params.documentId);
+    await ref.set(
+      {
+        stripeDuplicateRefundError: 'Duplicate charge could not be refunded automatically.',
+        updatedAt: new Date().toISOString()
+      },
+      { merge: true }
+    );
+    return;
+  }
+  try {
+    await getStripe().refunds.create(
+      { payment_intent: params.paymentIntentId, reason: 'duplicate' },
+      { stripeAccount: params.connectedAccountId }
+    );
+    await ref.set(
+      {
+        stripeDuplicateRefundError: null,
+        stripeDuplicatePaymentIntentId: params.paymentIntentId,
+        updatedAt: new Date().toISOString()
+      },
+      { merge: true }
+    );
+    console.log('[stripe] refunded duplicate invoice payment', params.documentId);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Duplicate refund failed.';
+    console.error('[stripe] duplicate refund failed', params.documentId, message);
+    await ref.set(
+      {
+        stripeDuplicateRefundError: message,
+        stripeDuplicatePaymentIntentId: params.paymentIntentId,
+        updatedAt: new Date().toISOString()
+      },
+      { merge: true }
+    );
+  }
+}
+
 /** Customer submitted a bank payment that Stripe has not settled yet. */
 async function markDocumentPaymentPending(tenantId: string, documentId: string) {
   const ref = getAdminDb().doc(`tenants/${tenantId}/documents/${documentId}`);
@@ -506,7 +625,7 @@ async function markDocumentPaid(params: {
   /** Invoice cash only. The card fee is stored separately so it is not an overpayment. */
   invoiceAmountCents?: number | null;
   cardFeeCents?: number | null;
-}) {
+}): Promise<'recorded' | 'duplicate' | 'ignore' | 'missing'> {
   const ref = getAdminDb().doc(`tenants/${params.tenantId}/documents/${params.documentId}`);
   const written = await getAdminDb().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -515,7 +634,49 @@ async function markDocumentPaid(params: {
     const applied: string[] = Array.isArray(data.stripeAppliedSessionIds)
       ? data.stripeAppliedSessionIds.map(String)
       : [];
-    if (params.sessionId && applied.includes(params.sessionId)) return null;
+    const connectedAccountId = String(data.stripeConnectedAccountId || '');
+    const sessionIds = checkoutSessionIdsFromDoc(data);
+    if (params.sessionId && applied.includes(params.sessionId)) {
+      return {
+        action: 'ignore' as const,
+        retryRefund: Boolean(data.stripeDuplicateRefundError),
+        paymentIntentId: String(data.stripeDuplicatePaymentIntentId || params.paymentIntentId || ''),
+        connectedAccountId
+      };
+    }
+
+    const grandCents = Math.round(Number(data.grandTotal) * 100);
+    const covered = coveredInvoiceCents({
+      grandTotalCents: Number.isFinite(grandCents) ? grandCents : 0,
+      stripePaidAmountCents:
+        typeof data.stripePaidAmountCents === 'number' ? data.stripePaidAmountCents : null,
+      paymentStatus: typeof data.paymentStatus === 'string' ? data.paymentStatus : null
+    });
+    const decision = decideStripeInvoicePayment({
+      grandTotalCents: Number.isFinite(grandCents) ? grandCents : 0,
+      coveredCents: covered,
+      sessionAlreadyApplied: false
+    });
+    const now = new Date().toISOString();
+    if (decision === 'duplicate') {
+      tx.set(
+        ref,
+        {
+          ...(params.sessionId
+            ? { stripeAppliedSessionIds: [...applied, params.sessionId].slice(-20) }
+            : {}),
+          stripeDuplicatePaymentIntentId: params.paymentIntentId || null,
+          updatedAt: now
+        },
+        { merge: true }
+      );
+      return {
+        action: 'duplicate' as const,
+        paymentIntentId: params.paymentIntentId,
+        connectedAccountId,
+        sessionIds
+      };
+    }
 
     const prevPaid =
       typeof data.stripePaidAmountCents === 'number' && Number.isFinite(data.stripePaidAmountCents)
@@ -533,7 +694,6 @@ async function markDocumentPaid(params: {
           : null;
     const feeCents =
       typeof params.cardFeeCents === 'number' ? prevFee + params.cardFeeCents : prevFee;
-    const now = new Date().toISOString();
     const patch: Record<string, unknown> = {
       paymentStatus: 'paid',
       paidAt: data.paidAt || now,
@@ -550,35 +710,37 @@ async function markDocumentPaid(params: {
       }
     }
     tx.set(ref, patch, { merge: true });
-    return data;
+    return { action: 'recorded' as const, data, sessionIds, connectedAccountId };
   });
   if (!written) {
     const exists = (await ref.get()).exists;
     if (!exists) console.warn('[stripe] document not found for payment', params);
-    return;
+    return 'missing';
   }
-  const data = written;
-
-  const bankSessionId = String(data.stripeCheckoutSessionId || '');
-  const cardSessionId = String(data.stripeCardCheckoutSessionId || '');
-  const otherSessionId =
-    params.sessionId && params.sessionId === cardSessionId
-      ? bankSessionId
-      : params.sessionId && params.sessionId === bankSessionId
-        ? cardSessionId
-        : '';
-  const connectedAccountId = String(data.stripeConnectedAccountId || '');
-  if (otherSessionId && otherSessionId !== params.sessionId && connectedAccountId) {
-    try {
-      await getStripe().checkout.sessions.expire(
-        otherSessionId,
-        {},
-        { stripeAccount: connectedAccountId }
-      );
-    } catch (err) {
-      console.warn('[stripe] could not expire the other pay link', otherSessionId, err);
+  if (written.action === 'ignore') {
+    if (written.retryRefund) {
+      await refundDuplicateCharge({
+        tenantId: params.tenantId,
+        documentId: params.documentId,
+        paymentIntentId: written.paymentIntentId,
+        connectedAccountId: written.connectedAccountId
+      });
     }
+    return 'ignore';
   }
+  if (written.action === 'duplicate') {
+    await refundDuplicateCharge({
+      tenantId: params.tenantId,
+      documentId: params.documentId,
+      paymentIntentId: written.paymentIntentId,
+      connectedAccountId: written.connectedAccountId
+    });
+    await expireCheckoutSessions(written.connectedAccountId, written.sessionIds);
+    return 'duplicate';
+  }
+
+  const data = written.data;
+  await expireCheckoutSessions(written.connectedAccountId, written.sessionIds, params.sessionId);
 
   try {
     const docNumber = String(data?.documentNumber || 'Invoice');
@@ -615,6 +777,76 @@ async function markDocumentPaid(params: {
   } catch (err) {
     console.warn('[stripe] QBO payment sync failed', params.documentId, err);
   }
+  return 'recorded';
+}
+
+/** A second bank debit can still be processing after the invoice is already paid. Send it back. */
+async function refundIfAlreadyCovered(params: {
+  tenantId: string;
+  documentId: string;
+  sessionId?: string;
+  paymentIntentId?: string;
+  connectedAccountId?: string;
+}): Promise<boolean> {
+  const ref = getAdminDb().doc(`tenants/${params.tenantId}/documents/${params.documentId}`);
+  const claimed = await getAdminDb().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return null;
+    const data = snap.data() || {};
+    const applied: string[] = Array.isArray(data.stripeAppliedSessionIds)
+      ? data.stripeAppliedSessionIds.map(String)
+      : [];
+    const connectedAccountId = String(data.stripeConnectedAccountId || params.connectedAccountId || '');
+    if (params.sessionId && applied.includes(params.sessionId)) {
+      if (!data.stripeDuplicateRefundError) return null;
+      return {
+        paymentIntentId: String(data.stripeDuplicatePaymentIntentId || params.paymentIntentId || ''),
+        connectedAccountId,
+        sessionIds: checkoutSessionIdsFromDoc(data)
+      };
+    }
+    const grandCents = Math.round(Number(data.grandTotal) * 100);
+    const covered = coveredInvoiceCents({
+      grandTotalCents: Number.isFinite(grandCents) ? grandCents : 0,
+      stripePaidAmountCents:
+        typeof data.stripePaidAmountCents === 'number' ? data.stripePaidAmountCents : null,
+      paymentStatus: typeof data.paymentStatus === 'string' ? data.paymentStatus : null
+    });
+    if (
+      decideStripeInvoicePayment({
+        grandTotalCents: Number.isFinite(grandCents) ? grandCents : 0,
+        coveredCents: covered,
+        sessionAlreadyApplied: false
+      }) !== 'duplicate'
+    ) {
+      return null;
+    }
+    tx.set(
+      ref,
+      {
+        ...(params.sessionId
+          ? { stripeAppliedSessionIds: [...applied, params.sessionId].slice(-20) }
+          : {}),
+        stripeDuplicatePaymentIntentId: params.paymentIntentId || null,
+        updatedAt: new Date().toISOString()
+      },
+      { merge: true }
+    );
+    return {
+      paymentIntentId: params.paymentIntentId,
+      connectedAccountId,
+      sessionIds: checkoutSessionIdsFromDoc(data)
+    };
+  });
+  if (!claimed) return false;
+  await refundDuplicateCharge({
+    tenantId: params.tenantId,
+    documentId: params.documentId,
+    paymentIntentId: claimed.paymentIntentId,
+    connectedAccountId: claimed.connectedAccountId
+  });
+  await expireCheckoutSessions(claimed.connectedAccountId, claimed.sessionIds);
+  return true;
 }
 
 function mapOutboundPaymentStatus(
@@ -879,7 +1111,18 @@ export function registerStripeWebhookRoute(app: Express) {
               ...checkoutAmountMeta(session)
             });
           } else if (tenantId && documentId && session.payment_status === 'unpaid') {
-            await markDocumentPaymentPending(tenantId, documentId);
+            const pi =
+              typeof session.payment_intent === 'string'
+                ? session.payment_intent
+                : session.payment_intent?.id;
+            const refunded = await refundIfAlreadyCovered({
+              tenantId,
+              documentId,
+              sessionId: session.id,
+              paymentIntentId: pi || undefined,
+              connectedAccountId: event.account
+            });
+            if (!refunded) await markDocumentPaymentPending(tenantId, documentId);
           }
         }
 
@@ -1079,7 +1322,7 @@ function payReturnPage(
     nursery: string;
     number: string;
     amount?: string;
-    outcome: 'received' | 'submitted' | 'canceled' | 'unknown';
+    outcome: 'received' | 'duplicate' | 'submitted' | 'canceled' | 'unknown';
     retryUrl?: string;
   }
 ): void {
@@ -1092,6 +1335,12 @@ function payReturnPage(
           title: 'Payment received',
           detail: 'Thank you. This invoice is paid. You can close this page.'
         }
+      : input.outcome === 'duplicate'
+        ? {
+            title: 'This invoice is already paid',
+            detail:
+              'You do not need to pay again. If a second charge went through, it is being returned to the same card or bank account.'
+          }
       : input.outcome === 'submitted'
         ? {
             title: 'Payment submitted',
@@ -1285,25 +1534,19 @@ async function openInvoiceCheckout(params: {
   const durableUrl = customerPayUrl(payToken);
   const returnPath = `/pay/${encodeURIComponent(payToken)}/return`;
   const stripe = getStripe();
-  const existingSessionId =
+  const expectedCents = amountCents + (payMethod === 'card' ? feeCents : 0);
+  const preferredSessionId =
     payMethod === 'card'
       ? String(doc.stripeCardCheckoutSessionId || '')
       : String(doc.stripeCheckoutSessionId || '');
-  if (params.reuseOpen && existingSessionId) {
-    try {
-      const existing = await stripe.checkout.sessions.retrieve(existingSessionId, {
-        stripeAccount: integration.accountId
-      });
-      if (
-        existing.status === 'open' &&
-        existing.url &&
-        String(existing.success_url || '').includes('/return')
-      ) {
-        return { url: existing.url, sessionId: existing.id, durableUrl };
-      }
-    } catch (err) {
-      console.warn('[stripe] could not reuse pay link', existingSessionId, err);
-    }
+  const knownSessionIds = [
+    preferredSessionId,
+    ...checkoutSessionIdsFromDoc(doc)
+  ];
+  const openSession = await findOpenCheckout(integration.accountId, knownSessionIds, expectedCents);
+  if (openSession) {
+    await expireCheckoutSessions(integration.accountId, knownSessionIds, openSession.id);
+    return { url: openSession.url, sessionId: openSession.id, durableUrl };
   }
 
   const docNumber = String(doc.documentNumber || documentId);
@@ -1358,7 +1601,21 @@ async function openInvoiceCheckout(params: {
     cardFeeCents: String(payMethod === 'card' ? feeCents : 0)
   };
 
-  const session = await stripe.checkout.sessions.create(
+  const freshSessionIds = await lockCheckoutCreate(docRef);
+  const openAfterLock = await findOpenCheckout(
+    integration.accountId,
+    freshSessionIds,
+    expectedCents
+  );
+  if (openAfterLock) {
+    await docRef.set({ stripeCheckoutLockUntil: 0, updatedAt: new Date().toISOString() }, { merge: true });
+    await expireCheckoutSessions(integration.accountId, freshSessionIds, openAfterLock.id);
+    return { url: openAfterLock.url, sessionId: openAfterLock.id, durableUrl };
+  }
+
+  let session: Stripe.Checkout.Session;
+  try {
+  session = await stripe.checkout.sessions.create(
     {
       mode: 'payment',
       // Explicit types so ACH appears for Connect direct charges (dynamic PM alone can hide it).
@@ -1396,16 +1653,13 @@ async function openInvoiceCheckout(params: {
     },
     { stripeAccount: integration.accountId }
   );
-
-  if (existingSessionId && existingSessionId !== session.id) {
-    try {
-      await stripe.checkout.sessions.expire(existingSessionId, {}, { stripeAccount: integration.accountId });
-    } catch (err) {
-      console.warn('[stripe] could not expire previous pay link', existingSessionId, err);
-    }
+  } catch (err) {
+    await docRef.set({ stripeCheckoutLockUntil: 0 }, { merge: true });
+    throw err;
   }
 
   const now = new Date().toISOString();
+  const issued = [...new Set([...freshSessionIds, ...knownSessionIds, session.id])].slice(-10);
   await docRef.set(
     {
       ...(payMethod === 'card'
@@ -1417,11 +1671,14 @@ async function openInvoiceCheckout(params: {
             stripeCheckoutSessionId: session.id,
             stripeCheckoutUrl: session.url || null
           }),
+      stripeIssuedSessionIds: issued,
       stripeConnectedAccountId: integration.accountId,
+      stripeCheckoutLockUntil: 0,
       updatedAt: now
     },
     { merge: true }
   );
+  await expireCheckoutSessions(integration.accountId, issued, session.id);
 
   if (!session.url) {
     throw Object.assign(new Error('Stripe did not return a pay link.'), { status: 502 });
@@ -1909,12 +2166,24 @@ export function registerStripeRoutes(app: Express) {
         } catch (err) {
           console.error('[stripe] invoice view stamp failed', err);
         }
-        const opened = await openInvoiceCheckout({
-          tenantId: located.tenantId,
-          documentId: located.documentId,
-          method: located.method,
-          reuseOpen: true
-        });
+        let opened: { url: string } | null = null;
+        let lastError: unknown;
+        for (let attempt = 0; attempt < 5; attempt++) {
+          try {
+            opened = await openInvoiceCheckout({
+              tenantId: located.tenantId,
+              documentId: located.documentId,
+              method: located.method,
+              reuseOpen: true
+            });
+            break;
+          } catch (err: any) {
+            lastError = err;
+            if (Number(err?.status) !== 409 || attempt === 4) throw err;
+            await new Promise((resolve) => setTimeout(resolve, 800));
+          }
+        }
+        if (!opened) throw lastError;
         res.redirect(302, opened.url);
       } catch (err: any) {
         const status = Number(err?.status) || 500;
@@ -1958,7 +2227,7 @@ export function registerStripeRoutes(app: Express) {
         }
 
         const sessionId = String(req.query.session_id || '').trim();
-        let outcome: 'received' | 'submitted' | 'unknown' = 'unknown';
+        let outcome: 'received' | 'duplicate' | 'submitted' | 'unknown' = 'unknown';
         let amount = '';
         if (sessionId.startsWith('cs_')) {
           try {
@@ -1978,8 +2247,7 @@ export function registerStripeRoutes(app: Express) {
                   ? session.payment_intent
                   : session.payment_intent?.id;
               if (session.payment_status === 'paid') {
-                outcome = 'received';
-                await markDocumentPaid({
+                const applied = await markDocumentPaid({
                   tenantId: located.tenantId,
                   documentId: located.documentId,
                   sessionId: session.id,
@@ -1987,12 +2255,21 @@ export function registerStripeRoutes(app: Express) {
                   amountTotal: session.amount_total,
                   ...checkoutAmountMeta(session)
                 });
+                outcome = applied === 'duplicate' ? 'duplicate' : 'received';
               } else if (
                 checkoutPaymentIsProcessing(session) ||
                 session.status === 'complete'
               ) {
-                outcome = 'submitted';
-                await markDocumentPaymentPending(located.tenantId, located.documentId);
+                const refunded = await refundIfAlreadyCovered({
+                  tenantId: located.tenantId,
+                  documentId: located.documentId,
+                  sessionId: session.id,
+                  paymentIntentId,
+                  connectedAccountId:
+                    integration?.accountId || String(doc.stripeConnectedAccountId || '')
+                });
+                outcome = refunded ? 'duplicate' : 'submitted';
+                if (!refunded) await markDocumentPaymentPending(located.tenantId, located.documentId);
               }
               if (typeof session.amount_total === 'number' && outcome !== 'unknown') {
                 amount = (session.amount_total / 100).toLocaleString('en-US', {

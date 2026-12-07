@@ -3,9 +3,31 @@ import test from 'node:test';
 import {
   nurseryFieldsFromQboPayments,
   previouslySyncedInvoiceCash,
+  qboCashForInvoice,
   splitReceivePayment,
   unsyncedInvoiceCash
 } from './qboPaymentSplit.ts';
+
+test('a credit memo payment is not counted as cash on the invoice', () => {
+  const cash = qboCashForInvoice({ Id: '37078', TotalAmt: 4660.5, Balance: 750 }, [
+    {
+      Id: '39372',
+      TotalAmt: 3595.5,
+      UnappliedAmt: 0,
+      Line: [{ Amount: 3595.5, LinkedTxn: [{ TxnId: '37078', TxnType: 'Invoice' }] }]
+    },
+    {
+      Id: '39394',
+      TotalAmt: 0,
+      UnappliedAmt: 0,
+      Line: [
+        { Amount: 315, LinkedTxn: [{ TxnId: '37078', TxnType: 'Invoice' }] },
+        { Amount: 315, LinkedTxn: [{ TxnId: '38262', TxnType: 'CreditMemo' }] }
+      ]
+    }
+  ]);
+  assert.equal(cash, 3595.5);
+});
 
 test('a short payment applies only the cash received', () => {
   const split = splitReceivePayment(3752.9, 3992.9);

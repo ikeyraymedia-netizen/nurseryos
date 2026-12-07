@@ -81,6 +81,8 @@ export function qboCashForInvoice(invoice: QboInvoiceLike, payments: QboPaymentL
   let unapplied = 0;
   let sawPayment = false;
   for (const payment of payments) {
+    // A $0 payment is a credit memo applied to the invoice, not cash received.
+    if (Math.abs(Number(payment.TotalAmt) || 0) <= 0.009) continue;
     const appliedHere = amountAppliedToInvoice(payment, invoiceId);
     const ownsCredit = paymentOwnerInvoiceId(payment) === invoiceId;
     if (appliedHere <= 0.009 && !ownsCredit) continue;

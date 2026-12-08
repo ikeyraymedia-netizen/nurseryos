@@ -10,7 +10,9 @@ export type PushEventType =
   | 'truck_loading_finished'
   | 'task_assigned'
   | 'plant_added'
-  | 'estimate_accepted';
+  | 'estimate_accepted'
+  | 'freight_quote'
+  | 'freight_booked';
 
 const DEVICE_ID_KEY = 'nurseryos:fcmDeviceId';
 const ENABLED_KEY = 'nurseryos:pushEnabled';

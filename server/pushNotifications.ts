@@ -14,10 +14,12 @@ export type PushEventType =
   | 'truck_loading_finished'
   | 'task_assigned'
   | 'plant_added'
-  | 'estimate_accepted';
+  | 'estimate_accepted'
+  | 'freight_quote'
+  | 'freight_booked';
 
 const RECIPIENT_ROLES: Record<
-  Exclude<PushEventType, 'task_assigned' | 'estimate_accepted'>,
+  Exclude<PushEventType, 'task_assigned' | 'estimate_accepted' | 'freight_quote' | 'freight_booked'>,
   MemberRoleName[]
 > = {
   invoice_paid: ['owner', 'admin', 'office', 'sales'],
@@ -186,7 +188,12 @@ export async function sendTenantPush(params: SendTenantPushParams): Promise<void
   getAdminDb();
 
   let userIds: string[];
-  if (params.type === 'task_assigned' || params.type === 'estimate_accepted') {
+  if (
+    params.type === 'task_assigned' ||
+    params.type === 'estimate_accepted' ||
+    params.type === 'freight_quote' ||
+    params.type === 'freight_booked'
+  ) {
     if (!params.targetUserId) {
       console.warn(`[push] ${params.type} missing targetUserId`);
       return;

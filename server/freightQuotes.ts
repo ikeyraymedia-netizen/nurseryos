@@ -16,12 +16,15 @@ import {
   freightStop,
   isQuoteDate,
   isQuoteTime,
+  freightRepNotice,
   quoteEmail,
   quotePhone,
   quoteWeightLabel,
+  salesRepsForTruck,
   totalStopWeight
 } from '../src/lib/freightQuote';
 import { sendTenantInvoiceEmail } from './email';
+import { sendPushToUserIds } from './pushNotifications';
 import {
   getAdminDb,
   getMemberRoles,
@@ -984,6 +987,23 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         etaTime: ''
       });
       await found.ref.set({ quotes, updatedAt: new Date().toISOString() }, { merge: true });
+      const saved = quotes[quotes.length - 1];
+      if (saved) {
+        void notifyTruckSalesReps({
+          tenantId: found.ref.parent.parent?.id || '',
+          truckId: String(data.truckId || ''),
+          nurseryName: String(data.nurseryName || ''),
+          kind: 'quote',
+          notice: freightRepNotice({
+            kind: 'quote',
+            truckName: String(data.truckName || 'Truck'),
+            carrierName: saved.carrierName,
+            amount: saved.amount,
+            phone: saved.phone,
+            email: saved.email
+          })
+        }).catch((err) => console.warn('[freight] quote alert failed', err));
+      }
       res.redirect(`/quote/${encodeURIComponent(token)}?sent=1`);
     } catch {
       res.status(500).type('html').send('<p>The quote could not be saved.</p>');
@@ -1009,17 +1029,122 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         res.status(400).type('html').send('<p>Enter the pickup time and the ETA day and time.</p>');
         return;
       }
+      const alreadyBooked = Boolean(chosen.bookedAt);
       const next = quotes.map((quote) =>
         quote.id === chosen.id
-          ? { ...quote, bookedAt: new Date().toISOString(), pickupTime, etaDate, etaTime }
+          ? { ...quote, bookedAt: quote.bookedAt || new Date().toISOString(), pickupTime, etaDate, etaTime }
           : quote
       );
       await found.ref.set({ quotes: next, updatedAt: new Date().toISOString() }, { merge: true });
+      if (!alreadyBooked) {
+        const booked = next.find((quote) => quote.id === chosen.id);
+        if (booked) {
+          void notifyTruckSalesReps({
+            tenantId: found.ref.parent.parent?.id || '',
+            truckId: String(data.truckId || ''),
+            nurseryName: String(data.nurseryName || ''),
+            kind: 'booked',
+            notice: freightRepNotice({
+              kind: 'booked',
+              truckName: String(data.truckName || 'Truck'),
+              carrierName: booked.carrierName,
+              amount: booked.amount,
+              phone: booked.phone,
+              email: booked.email,
+              pickupDate: booked.pickupDate,
+              pickupTime: booked.pickupTime,
+              etaDate: booked.etaDate,
+              etaTime: booked.etaTime
+            })
+          }).catch((err) => console.warn('[freight] booking alert failed', err));
+        }
+      }
       res.redirect(`/quote/${encodeURIComponent(token)}?booked=1`);
     } catch {
       res.status(500).type('html').send('<p>The booking could not be saved.</p>');
     }
   });
+}
+
+async function notifyTruckSalesReps(input: {
+  tenantId: string;
+  truckId: string;
+  nurseryName: string;
+  kind: 'quote' | 'booked';
+  notice: ReturnType<typeof freightRepNotice>;
+}): Promise<void> {
+  if (!input.tenantId || !input.truckId || !isFirebaseAdminConfigured()) return;
+  const db = getAdminDb();
+  const truckSnap = await db.doc(`tenants/${input.tenantId}/trucks/${input.truckId}`).get();
+  const truck = truckSnap.data() || {};
+  const names = [String(truck.owner || '')];
+  const orderIds = Array.isArray(truck.orderIds)
+    ? truck.orderIds.map((id) => String(id || '')).filter(Boolean)
+    : [];
+  const orderSnaps = await Promise.all(
+    orderIds.map((orderId) => db.doc(`tenants/${input.tenantId}/orders/${orderId}`).get())
+  );
+  for (const snap of orderSnaps) names.push(String(snap.data()?.owner || ''));
+  const membersSnap = await db.collection(`tenants/${input.tenantId}/members`).get();
+  const members = await Promise.all(
+    membersSnap.docs.map(async (doc) => {
+      const data = doc.data() || {};
+      let email = String(data.email || '');
+      let displayName = String(data.displayName || '');
+      if (!email || !displayName) {
+        const user = await db.doc(`users/${doc.id}`).get();
+        const userData = user.data() || {};
+        email = email || String(userData.email || '');
+        displayName = displayName || String(userData.displayName || '');
+      }
+      return {
+        userId: doc.id,
+        email,
+        displayName,
+        role: String(data.role || ''),
+        roles: Array.isArray(data.roles) ? data.roles.map((role) => String(role || '')) : []
+      };
+    })
+  );
+  const recipients = salesRepsForTruck(members, names);
+  if (!recipients.length) return;
+  const url = `/?tab=trucks&truck=${encodeURIComponent(input.truckId)}`;
+  const kind = input.kind === 'booked' ? 'freight_booked' : 'freight_quote';
+  try {
+    await sendPushToUserIds({
+      userIds: recipients.map((person) => person.userId),
+      tenantId: input.tenantId,
+      type: kind,
+      title: input.notice.title,
+      body: input.notice.body,
+      url
+    });
+  } catch (err) {
+    console.warn('[freight] push failed', err);
+  }
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;">
+      <h2 style="color:#0e7490;margin:0 0 12px;">${escapeHtml(input.notice.title)}</h2>
+      ${input.notice.text
+        .split('\n')
+        .filter((line) => line.trim())
+        .map((line) => `<p style="margin:0 0 8px;">${escapeHtml(line)}</p>`)
+        .join('')}
+    </div>`;
+  for (const person of recipients) {
+    if (!person.email) continue;
+    try {
+      await sendTenantInvoiceEmail({
+        tenantId: input.tenantId,
+        to: person.email,
+        subject: input.notice.subject,
+        text: input.notice.text,
+        html,
+        fromNameOverride: input.nurseryName || undefined
+      });
+    } catch (err) {
+      console.warn('[freight] sales rep email failed', err);
+    }
+  }
 }
 
 async function findQuoteByToken(token: string) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, quoteWeightLabel, totalStopWeight } from './freightQuote.ts';
+import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightRepNotice, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, quoteWeightLabel, salesRepsForTruck, totalStopWeight } from './freightQuote.ts';
 
 test('city and state come from the last address line', () => {
   assert.equal(cityState('11428 US 165\nForest Hill, LA 71430'), 'Forest Hill, LA');
@@ -142,6 +142,49 @@ test('using a rate writes the booking email', () => {
   assert.match(mail.text, /\$1,850\.00/);
   assert.match(mail.text, /pickup time/i);
   assert.match(mail.text, /#book/);
+});
+
+test('a quote or booking alerts the truck sales rep, and the nursery managers when no rep matches', () => {
+  const members = [
+    { userId: 'ikey', displayName: 'Ikey Ray', email: 'Ikey@Bayou.Example', role: 'owner' },
+    { userId: 'nathan', displayName: 'Nathan Cole', email: 'nathan@bayou.example', role: 'sales' },
+    { userId: 'office', displayName: 'Office', email: 'office@bayou.example', role: 'admin' }
+  ];
+  const reps = salesRepsForTruck(members, ['Ikey', 'Ikey Ray']);
+  assert.deepEqual(reps.map((rep) => rep.userId), ['ikey']);
+  assert.equal(reps[0]?.email, 'ikey@bayou.example');
+  assert.deepEqual(salesRepsForTruck(members, ['Nathan Cole']).map((rep) => rep.userId), ['nathan']);
+  assert.deepEqual(
+    salesRepsForTruck(members, []).map((rep) => rep.userId),
+    ['ikey', 'office']
+  );
+
+  const quote = freightRepNotice({
+    kind: 'quote',
+    truckName: 'Green Trade / Creech',
+    carrierName: 'TQL',
+    amount: 1850,
+    phone: '(318) 555-0100',
+    email: 'dispatch@carrier.example'
+  });
+  assert.equal(quote.title, 'Quote received · Green Trade / Creech');
+  assert.match(quote.body, /\$1,850\.00/);
+  assert.match(quote.body, /\(318\) 555-0100/);
+  assert.match(quote.text, /dispatch@carrier\.example/);
+
+  const booked = freightRepNotice({
+    kind: 'booked',
+    truckName: 'Green Trade / Creech',
+    carrierName: 'TQL',
+    amount: 1850,
+    pickupDate: '2026-12-08',
+    pickupTime: '07:00',
+    etaDate: '2026-12-09',
+    etaTime: '14:00'
+  });
+  assert.equal(booked.subject, 'Truck booked · Green Trade / Creech');
+  assert.match(booked.body, /Pickup Tue, Dec 8 at 7:00 AM/);
+  assert.match(booked.body, /ETA Wed, Dec 9 at 2:00 PM/);
 });
 
 test('a carrier quote keeps a real email and a 10-digit cell number', () => {

@@ -208,6 +208,115 @@ export function quotePhone(value: unknown): string {
   return `(${local.slice(0, 3)}) ${local.slice(3, 6)}-${local.slice(6)}`;
 }
 
+export interface SalesRepMember {
+  userId: string;
+  email?: string;
+  displayName?: string;
+  role?: string;
+  roles?: string[];
+}
+
+export interface SalesRepRecipient {
+  userId: string;
+  email: string;
+  name: string;
+}
+
+function repLabel(member: SalesRepMember): string {
+  const name = String(member.displayName || '').trim();
+  if (name) return name;
+  const email = String(member.email || '').trim();
+  const local = email.split('@')[0]?.trim();
+  return local || email || member.userId;
+}
+
+function sameRepName(label: string, wanted: string): boolean {
+  const left = label.trim().toLowerCase().replace(/\s+/g, ' ');
+  const right = wanted.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const first = left.split(' ')[0] || '';
+  return first.length >= 2 && first === right;
+}
+
+function isNurseryManager(member: SalesRepMember): boolean {
+  const roles = [member.role, ...(member.roles || [])].map((role) => String(role || '').toLowerCase());
+  return roles.includes('owner') || roles.includes('admin');
+}
+
+/**
+ * Sales reps credited on the truck. A short name like "Ikey" matches "Ikey Ray".
+ * When the truck has no matching rep, the nursery owner and admins are alerted instead.
+ */
+export function salesRepsForTruck(members: SalesRepMember[], names: string[]): SalesRepRecipient[] {
+  const wanted = names.map((name) => String(name || '').trim()).filter(Boolean);
+  const named = wanted.length
+    ? members.filter((member) => wanted.some((name) => sameRepName(repLabel(member), name)))
+    : [];
+  const chosen = named.length ? named : members.filter(isNurseryManager);
+  const seen = new Set<string>();
+  const recipients: SalesRepRecipient[] = [];
+  for (const member of chosen) {
+    const userId = String(member.userId || '').trim();
+    if (!userId || seen.has(userId)) continue;
+    seen.add(userId);
+    recipients.push({ userId, email: quoteEmail(member.email), name: repLabel(member) });
+  }
+  return recipients;
+}
+
+function quoteMoney(amount: number): string {
+  return amount.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+}
+
+/** Phone alert and email copy for a new carrier rate or a booked truck. */
+export function freightRepNotice(input: {
+  kind: 'quote' | 'booked';
+  truckName: string;
+  carrierName: string;
+  amount: number;
+  phone?: string;
+  email?: string;
+  pickupDate?: string;
+  pickupTime?: string;
+  etaDate?: string;
+  etaTime?: string;
+}): { title: string; subject: string; body: string; text: string } {
+  const truck = input.truckName.trim() || 'Truck';
+  const carrier = input.carrierName.trim() || 'A carrier';
+  const rate = quoteMoney(input.amount);
+  const phone = String(input.phone || '').trim();
+  const email = String(input.email || '').trim();
+  const when = (day?: string, time?: string) =>
+    [day ? formatQuoteDay(day) : '', time ? formatQuoteTime(time) : ''].filter(Boolean).join(' at ');
+  const title =
+    input.kind === 'booked' ? `Truck booked · ${truck}` : `Quote received · ${truck}`;
+  const pickup = when(input.pickupDate, input.pickupTime);
+  const eta = when(input.etaDate, input.etaTime);
+  const body =
+    input.kind === 'booked'
+      ? [
+          `${carrier} booked ${truck} for ${rate}.`,
+          pickup ? `Pickup ${pickup}.` : '',
+          eta ? `ETA ${eta}.` : ''
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : [`${carrier} quoted ${rate} for ${truck}.`, phone ? `Cell ${phone}.` : '']
+          .filter(Boolean)
+          .join(' ');
+  const text = [
+    body,
+    input.kind === 'booked' && phone ? `Cell: ${phone}` : '',
+    email ? `Email: ${email}` : '',
+    '',
+    input.kind === 'booked' ? 'Open NurseryOS to see the truck.' : 'Open NurseryOS to review the rate.'
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
+  return { title, subject: title, body, text };
+}
+
 /** Blank rows are skipped. A row with a name or a bad email is rejected. */
 export function freightCarrierDrafts(
   value: unknown

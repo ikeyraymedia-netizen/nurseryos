@@ -78,6 +78,7 @@ test('getting quotes emails the carrier the link', () => {
     url: 'https://nurseryos.app/quote/abc'
   });
   assert.equal(mail.subject, 'Bayou State Plant Co. Freight Quote Green Goods');
+  assert.match(mail.text, /Do not reply to this email/i);
   assert.match(mail.text, /enter your rate/i);
   assert.match(mail.text, /https:\/\/nurseryos\.app\/quote\/abc/);
 });

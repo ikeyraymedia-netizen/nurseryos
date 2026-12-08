@@ -230,15 +230,19 @@ function publicPayload(docId: string, data: Record<string, unknown>, url: string
   };
 }
 
-function quoteEmailHtml(text: string, url: string): string {
+function quoteEmailHtml(text: string, url: string, buttonLabel = 'Enter your rate here'): string {
   const linked = escapeHtml(url);
-  return text
+  const label = escapeHtml(buttonLabel);
+  const button = `<p style="margin:18px 0;"><a href="${linked}" style="display:inline-block;background:#0e7490;color:#ffffff;text-decoration:none;font-weight:800;font-size:18px;padding:16px 22px;border-radius:12px;">${label}</a></p>`;
+  const note = `<p style="margin:0 0 16px;font-size:15px;font-weight:700;color:#9a3412;">Do not reply to this email. A reply does not send your quote. Use the button.</p>`;
+  const body = text
     .split('\n\n')
     .map((part) => {
       const html = escapeHtml(part).replaceAll('\n', '<br />').replaceAll(linked, `<a href="${linked}">${linked}</a>`);
-      return `<p>${html}</p>`;
+      return `<p style="margin:0 0 12px;line-height:1.45;">${html}</p>`;
     })
     .join('');
+  return `<div style="font-family:Arial,sans-serif;max-width:560px;color:#142126;">${note}${button}${body}${button}</div>`;
 }
 
 function optionalQuoteTime(value: unknown): string {
@@ -430,7 +434,9 @@ function quotePage(input: {
       </form></section>`;
   const quoteForm = truckBooked
     ? ''
-    : `<form class="card" method="post" action="/quote/${encodeURIComponent(input.token)}">
+    : `<form class="card" id="rate" method="post" action="/quote/${encodeURIComponent(input.token)}">
+      <p class="kicker">Send your quote here</p>
+      <p class="warn">Fill this out and press Send quote. Do not email the rate back.</p>
       <label for="carrierName">Carrier</label>
       <input id="carrierName" name="carrierName" required maxlength="80" placeholder="Cajun Freight" />
       <label for="email">Email</label>
@@ -463,6 +469,9 @@ function quotePage(input: {
       <textarea id="note" name="note" maxlength="240" rows="3"></textarea>
       <button type="submit">Send quote</button>
     </form>`;
+  const rateJump = truckBooked
+    ? ''
+    : `<a class="go" href="#rate">Enter your rate here</a><p class="warn">Do not reply to the email. A reply does not send a quote. Press the button, fill out the form, and press Send quote.</p>`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -478,8 +487,12 @@ function quotePage(input: {
     li { margin: 0.7rem 0; }
     li span { display: block; color: #52666c; font-size: 0.92rem; margin-top: 0.15rem; }
     label { display: block; font-size: 0.82rem; font-weight: 700; margin: 0.8rem 0 0.3rem; }
-    input, textarea { width: 100%; box-sizing: border-box; border: 1px solid #c5d4d8; border-radius: 10px; padding: 0.7rem 0.75rem; font: inherit; }
-    button { margin-top: 1rem; background: #0e7490; color: white; border: 0; border-radius: 12px; padding: 0.8rem 1rem; font: inherit; font-weight: 700; width: 100%; }
+    input, textarea, select { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid #c5d4d8; border-radius: 10px; padding: 0.7rem 0.75rem; font: inherit; display: block; }
+    .when { display: grid; gap: 0.75rem; }
+    input[type="date"], input[type="time"] { min-width: 0; max-width: 100%; }
+    button { margin-top: 1rem; background: #0e7490; color: white; border: 0; border-radius: 12px; padding: 1rem 1rem; font: inherit; font-size: 1.15rem; font-weight: 800; width: 100%; }
+    a.go { display: block; text-align: center; background: #0e7490; color: white; text-decoration: none; font-weight: 800; font-size: 1.2rem; padding: 1rem 1.1rem; border-radius: 14px; margin: 1rem 0 0.6rem; }
+    .warn { background: #fff7ed; color: #9a3412; border: 1px solid #fdba74; border-radius: 12px; padding: 0.8rem 0.9rem; font-weight: 700; }
     .ok { background: #ecfdf3; color: #166534; padding: 0.7rem 0.8rem; border-radius: 10px; }
     .err { background: #fef2f2; color: #991b1b; padding: 0.7rem 0.8rem; border-radius: 10px; }
     .meta { color: #3d5156; }
@@ -492,6 +505,7 @@ function quotePage(input: {
   <main>
     <p class="kicker">${escapeHtml(input.nurseryName)}</p>
     <h1>Freight quote</h1>
+    ${rateJump}
     ${truckBooked ? '' : `<p class="meta">We need a truck for this load. Pickup is ${escapeHtml(dateLabel || 'the load date')}. Choose the pickup time, and the delivery day and time.</p>`}
     <p class="meta">${escapeHtml(input.truckName)}${dateLabel ? `<br />Loading ${escapeHtml(dateLabel)}` : ''}</p>
     <p class="type"><span class="kicker">Truck type</span><br />${escapeHtml(input.truckType || 'Not set')}</p>
@@ -752,7 +766,7 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
           blindCopy: true,
           subject: mail.subject,
           text: mail.text,
-          html: quoteEmailHtml(mail.text, url),
+          html: quoteEmailHtml(mail.text, url, 'Open and book the truck'),
           fromNameOverride: String(existing.data()?.nurseryName || 'Nursery')
         });
         await existing.ref.set(

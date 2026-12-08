@@ -32,6 +32,8 @@ async function authHeaders(): Promise<HeadersInit> {
 
 function previewEmailText(text: string): string {
   return text
+    .replace(/Do not reply to this email\.[^\n]*\n*/gi, '')
+    .replace(/\n*Enter your rate here:\s*\n+\{\{quoteLink\}\}\s*/gi, '\n\n')
     .replace(/\n*Open this link and enter your rate:\s*\n+\{\{quoteLink\}\}\s*$/i, '')
     .trim();
 }
@@ -616,7 +618,7 @@ export const FreightQuotePanel: React.FC<{
 
       {pickupOpen && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/40 p-4">
-          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+          <div className="max-h-[90vh] w-full max-w-md min-w-0 overflow-x-hidden overflow-y-auto rounded-2xl bg-white p-4 shadow-xl">
             <p className="text-[10px] font-bold uppercase tracking-wide text-ink-700">Pickup addresses</p>
             <h3 className="mt-1 text-lg font-bold text-gray-950">Where should the carrier pick up?</h3>
             <p className="mt-1 text-sm text-gray-600">Truck type: {equipment}</p>
@@ -627,7 +629,7 @@ export const FreightQuotePanel: React.FC<{
                   .filter((item) => item.included && item.address.trim()).length;
                 return (
                   <div key={row.id} className="rounded-xl border border-gray-200 px-3 py-2">
-                    <div className="mb-2 flex items-center justify-between gap-2">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs font-bold uppercase tracking-wide text-ink-700">
                         {row.included && row.address.trim() ? `Pickup ${quoteNumber}` : 'Not on the quote'}
                       </p>
@@ -713,14 +715,14 @@ export const FreightQuotePanel: React.FC<{
                 Add pickup
               </button>
             </div>
-            <label className="mt-4 block text-xs font-bold uppercase tracking-wide text-ink-700" htmlFor="freight-pickup-time">
+            <label className="mt-4 block min-w-0 text-xs font-bold uppercase tracking-wide text-ink-700" htmlFor="freight-pickup-time">
               Pickup time
               <input
                 id="freight-pickup-time"
                 type="time"
                 value={pickupTime}
                 onChange={(event) => setPickupTime(event.target.value)}
-                className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm font-normal normal-case tracking-normal"
+                className="mt-1 box-border w-full min-w-0 max-w-full rounded-xl border border-gray-300 px-3 py-2 text-sm font-normal normal-case tracking-normal"
               />
             </label>
             <h3 className="mt-6 text-lg font-bold text-gray-950">Where should the carrier drop?</h3>
@@ -746,8 +748,8 @@ export const FreightQuotePanel: React.FC<{
                     }}
                     className="mt-2 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm text-gray-900"
                   />
-                  <div className="mt-2 grid grid-cols-2 gap-2">
-                    <label className="block text-xs font-bold uppercase tracking-wide text-ink-700">
+                  <div className="mt-2 grid grid-cols-1 gap-2">
+                    <label className="block min-w-0 text-xs font-bold uppercase tracking-wide text-ink-700">
                       Delivery date
                       <input
                         type="date"
@@ -760,10 +762,10 @@ export const FreightQuotePanel: React.FC<{
                             )
                           );
                         }}
-                        className="mt-1 w-full rounded-xl border border-gray-300 px-2 py-2 text-sm font-normal normal-case tracking-normal text-gray-900"
+                        className="mt-1 box-border w-full min-w-0 max-w-full rounded-xl border border-gray-300 px-2 py-2 text-sm font-normal normal-case tracking-normal text-gray-900"
                       />
                     </label>
-                    <label className="block text-xs font-bold uppercase tracking-wide text-ink-700">
+                    <label className="block min-w-0 text-xs font-bold uppercase tracking-wide text-ink-700">
                       Delivery time
                       <input
                         type="time"
@@ -776,7 +778,7 @@ export const FreightQuotePanel: React.FC<{
                             )
                           );
                         }}
-                        className="mt-1 w-full rounded-xl border border-gray-300 px-2 py-2 text-sm font-normal normal-case tracking-normal text-gray-900"
+                        className="mt-1 box-border w-full min-w-0 max-w-full rounded-xl border border-gray-300 px-2 py-2 text-sm font-normal normal-case tracking-normal text-gray-900"
                       />
                     </label>
                   </div>
@@ -799,25 +801,31 @@ export const FreightQuotePanel: React.FC<{
                 </div>
               ))}
             </div>
-            <label className="mt-4 block text-xs font-bold uppercase tracking-wide text-ink-700" htmlFor="freight-commodity">
-              Commodity
-            </label>
-            <select
-              id="freight-commodity"
-              value={commodity}
-              onChange={(event) => {
-                const next = event.target.value;
-                setCommodity(next);
-                if (next !== 'Trees') setTreeTarp(false);
-              }}
-              className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm"
-            >
-              {FREIGHT_COMMODITIES.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-            </select>
+            <fieldset className="mt-4 min-w-0">
+              <legend className="text-xs font-bold uppercase tracking-wide text-ink-700">Commodity</legend>
+              <div className="mt-2 space-y-2">
+                {FREIGHT_COMMODITIES.map((option) => (
+                  <label
+                    key={option}
+                    className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm ${
+                      commodity === option ? 'border-ink-600 bg-ink-50' : 'border-gray-300 bg-white'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="freight-commodity"
+                      value={option}
+                      checked={commodity === option}
+                      onChange={() => {
+                        setCommodity(option);
+                        if (option !== 'Trees') setTreeTarp(false);
+                      }}
+                    />
+                    <span className="font-semibold text-gray-900">{option}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             {commodity === 'Trees' && (
               <label className="mt-3 flex items-start gap-2 text-sm text-gray-800">
                 <input

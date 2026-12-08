@@ -407,11 +407,14 @@ export function freightRequestEmail(input: {
     .filter(Boolean)
     .join(' ');
   const text = [
+    'Do not reply to this email. Click the link and enter your rate. A reply does not send a quote.',
+    'Enter your rate here:',
+    input.url,
     `${input.nurseryName} needs a rate for this truck.`,
     facts.join('\n'),
     ['Pickups', pickupWhen ? `${pickupWhen}.` : '', ...pickupLines].filter(Boolean).join('\n\n'),
     dropLines.length ? ['Drops', ...dropLines].join('\n\n') : '',
-    'Open this link and enter your rate:',
+    'Enter your rate here:',
     input.url
   ]
     .filter(Boolean)
@@ -431,6 +434,7 @@ export function freightAcceptanceEmail(input: {
   const rate = input.amount.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
   const subject = `We need this truck — ${input.truckName}`;
   const text = [
+    'Do not reply to this email. Open the link to confirm the truck is booked.',
     `${input.nurseryName} accepted the rate from ${input.carrierName} for ${rate}.`,
     when ? `Pickup is ${when}.` : '',
     'Open this link to confirm the truck is booked and enter the pickup time:',

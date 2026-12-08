@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightRequestEmail, freightStop, needsTreeTarp, quoteWeightLabel, totalStopWeight } from './freightQuote.ts';
+import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteWeightLabel, totalStopWeight } from './freightQuote.ts';
 
 test('city and state come from the last address line', () => {
   assert.equal(cityState('11428 US 165\nForest Hill, LA 71430'), 'Forest Hill, LA');
@@ -77,9 +77,55 @@ test('getting quotes emails the carrier the link', () => {
     loadingDate: '2026-12-08',
     url: 'https://nurseryos.app/quote/abc'
   });
-  assert.match(mail.subject, /Green Goods/);
+  assert.equal(mail.subject, 'Bayou State Plant Co. Freight Quote Green Goods');
   assert.match(mail.text, /enter your rate/i);
   assert.match(mail.text, /https:\/\/nurseryos\.app\/quote\/abc/);
+});
+
+test('quote request email shows the drops and any pickup or drop time', () => {
+  const mail = freightRequestEmail({
+    nurseryName: 'Bayou State Plant Co',
+    truckName: 'Green Trade / Creech',
+    truckType: "26' Box",
+    loadingDate: '2026-12-07',
+    commodity: 'Floor Loaded Plants',
+    treeTarp: false,
+    pickups: ['11428 US 165\nForest Hill, LA'],
+    stops: [
+      {
+        customer: 'Creech Landscape',
+        address: '100 Deerhaven Lane\nMilton, GA',
+        deliveryDate: '2026-12-08',
+        deliveryTime: '07:00',
+        cutoffTime: '14:00'
+      },
+      {
+        customer: 'SiteOne',
+        address: '200 Main St\nAtlanta, GA',
+        deliveryDate: '2026-12-09',
+        deliveryTime: '09:00'
+      }
+    ],
+    weightLabel: '10k lbs or less',
+    pickupTime: '08:30',
+    url: FREIGHT_QUOTE_LINK
+  });
+  assert.equal(mail.subject, "Bayou State Plant Co. Freight Quote 26' Box Green Trade / Creech");
+  assert.match(mail.text, /Creech Landscape/);
+  assert.match(mail.text, /100 Deerhaven Lane/);
+  assert.match(mail.text, /Milton, GA/);
+  assert.match(mail.text, /Delivery: Tue, Dec 8 at 7:00 AM/);
+  assert.match(mail.text, /Receiver cutoff: 2:00 PM/);
+  assert.match(mail.text, /Delivery: Wed, Dec 9 at 9:00 AM/);
+  assert.equal(mail.text.split('Receiver cutoff:').length, 2);
+  assert.match(mail.text, /Pickup is Mon, Dec 7 at 8:30 AM/);
+  assert.match(mail.text, /26' Box/);
+  assert.match(mail.text, /Floor Loaded Plants/);
+  assert.match(mail.text, /10k lbs or less/);
+  assert.match(mail.text, /SiteOne/);
+  assert.equal(nextQuoteDay('2026-12-07'), '2026-12-08');
+  assert.equal(nextQuoteDay('2026-12-31'), '2027-01-01');
+  assert.match(mail.text, new RegExp(FREIGHT_QUOTE_LINK.replace(/[{}]/g, '\\$&')));
 });
 
 test('using a rate writes the booking email', () => {

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { auth } from '../firebase';
-import { FreightQuoteReply, FreightQuoteStop, FREIGHT_COMMODITIES, cityState, formatQuoteDay, formatQuoteTime, freightCommodity, needsTreeTarp, quoteWeightLabel, sameAddress } from '../lib/freightQuote';
+import { FreightQuoteReply, FreightQuoteStop, FREIGHT_COMMODITIES, FREIGHT_QUOTE_LINK, cityState, formatQuoteDay, formatQuoteTime, freightCommodity, freightRequestEmail, needsTreeTarp, nextQuoteDay, sameAddress } from '../lib/freightQuote';
 import { isDirectShipBoardTruckId } from '../lib/orderVisibility';
 
 interface FreightQuoteRequest {
@@ -11,6 +11,8 @@ interface FreightQuoteRequest {
   loadingDate: string;
   pickup: string;
   pickups: string[];
+  requestedPickupTime?: string;
+  requestedDeliveryTime?: string;
   stops: FreightQuoteStop[];
   totalWeightLbs: number;
   commodity?: string;
@@ -99,6 +101,37 @@ export const FreightQuotePanel: React.FC<{
   const [commodity, setCommodity] = useState<string>(FREIGHT_COMMODITIES[0]);
   const [treeTarp, setTreeTarp] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const [dropsLoading, setDropsLoading] = useState(false);
+  const [dropRows, setDropRows] = useState<
+    { customer: string; address: string; deliveryDate: string; deliveryTime: string; cutoffTime: string }[]
+  >([]);
+  const [pickupTime, setPickupTime] = useState('');
+  const [pendingReset, setPendingReset] = useState<'' | 'choice' | 'quotes'>('');
+  const [quoteMeta, setQuoteMeta] = useState<{
+    to: string[];
+    nurseryName: string;
+    truckName: string;
+    truckType: string;
+    loadingDate: string;
+    weightLabel: string;
+  } | null>(null);
+  const [emailPreview, setEmailPreview] = useState<{
+    to: string[];
+    nurseryName: string;
+    truckName: string;
+    truckType: string;
+    loadingDate: string;
+    commodity: string;
+    treeTarp: boolean;
+    weightLabel: string;
+    pickups: string[];
+    stops: { customer: string; address: string; deliveryDate: string; deliveryTime: string; cutoffTime: string }[];
+    pickupTime: string;
+    subject: string;
+    text: string;
+  } | null>(null);
 
   const load = useCallback(async () => {
     if (!canManage || isDirectShipBoardTruckId(truckId)) return;
@@ -150,8 +183,64 @@ export const FreightQuotePanel: React.FC<{
     setPickupRows(rows);
     setCommodity(freightCommodity(request?.commodity));
     setTreeTarp(needsTreeTarp(request?.commodity, request?.treeTarp));
+    setPickupTime('');
+    setDropRows([]);
+    setQuoteMeta(null);
     setPickupError('');
     setPickupOpen(true);
+    const openingPickups = rows.filter((row) => row.included && row.address.trim()).map((row) => row.address.trim());
+    void loadQuoteForm(openingPickups);
+  };
+
+  const loadQuoteForm = async (pickups: string[]) => {
+    if (pickups.length === 0) {
+      setPickupError('Choose a pickup address, or add one.');
+      return;
+    }
+    setDropsLoading(true);
+    setPickupError('');
+    try {
+      const res = await fetch('/api/freight/quotes/preview', {
+        method: 'POST',
+        headers: await authHeaders(),
+        body: JSON.stringify({
+          tenantId,
+          truckId,
+          pickups,
+          commodity,
+          treeTarp: needsTreeTarp(commodity, treeTarp)
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPickupError(data?.error || 'Could not load the bill of lading drops.');
+        return;
+      }
+      setQuoteMeta({
+        to: Array.isArray(data.to) ? data.to.map((email: unknown) => String(email)) : [],
+        nurseryName: String(data.nurseryName || ''),
+        truckName: String(data.truckName || ''),
+        truckType: String(data.truckType || truckType),
+        loadingDate: String(data.loadingDate || ''),
+        weightLabel: String(data.weightLabel || '')
+      });
+      const deliveryDate = nextQuoteDay(String(data.loadingDate || ''));
+      setDropRows(
+        Array.isArray(data.stops)
+          ? data.stops.map((stop: { customer?: string; address?: string }) => ({
+              customer: String(stop?.customer || 'Delivery'),
+              address: String(stop?.address || ''),
+              deliveryDate,
+              deliveryTime: '07:00',
+              cutoffTime: ''
+            }))
+          : []
+      );
+    } catch (err) {
+      setPickupError(err instanceof Error ? err.message : 'Could not load the bill of lading drops.');
+    } finally {
+      setDropsLoading(false);
+    }
   };
 
   const movePickup = (index: number, direction: -1 | 1) => {
@@ -165,36 +254,117 @@ export const FreightQuotePanel: React.FC<{
     });
   };
 
-  const confirmQuotes = async () => {
-    const pickups = pickupRows
-      .filter((row) => row.included && row.address.trim())
-      .map((row) => row.address.trim());
+  const chosenPickups = () =>
+    pickupRows.filter((row) => row.included && row.address.trim()).map((row) => row.address.trim());
+
+  const mailFromPreview = (
+    preview: NonNullable<typeof emailPreview>,
+    url = FREIGHT_QUOTE_LINK
+  ) =>
+    freightRequestEmail({
+      nurseryName: preview.nurseryName,
+      truckName: preview.truckName,
+      truckType: preview.truckType,
+      loadingDate: preview.loadingDate,
+      commodity: preview.commodity,
+      treeTarp: preview.treeTarp,
+      pickups: preview.pickups,
+      stops: preview.stops,
+      weightLabel: preview.weightLabel,
+      pickupTime: preview.pickupTime,
+      url
+    });
+
+  const openPreview = () => {
+    const pickups = chosenPickups();
     if (pickups.length === 0) {
       setPickupError('Choose a pickup address, or add one.');
       return;
     }
+    if (!quoteMeta || dropsLoading) {
+      setPickupError('The drops are still loading.');
+      return;
+    }
+    if (dropRows.length === 0) {
+      setPickupError('Add the delivery stops before requesting a quote.');
+      return;
+    }
+    const preview = {
+      ...quoteMeta,
+      commodity: freightCommodity(commodity),
+      treeTarp: needsTreeTarp(commodity, treeTarp),
+      pickups,
+      stops: dropRows,
+      pickupTime,
+      subject: '',
+      text: ''
+    };
+    const mail = mailFromPreview(preview);
+    setEmailPreview({ ...preview, subject: mail.subject, text: mail.text });
+    setPreviewError('');
+    setPreviewOpen(true);
+  };
+
+  const sendPreview = async () => {
+    if (!emailPreview) return;
+    const pickups = emailPreview.pickups.map((address) => address.trim()).filter(Boolean);
+    if (pickups.length === 0) {
+      setPreviewError('Choose a pickup address, or add one.');
+      return;
+    }
     setBusy(true);
     setError('');
-    setPickupError('');
+    setPreviewError('');
     try {
       const res = await fetch('/api/freight/quotes', {
         method: 'POST',
         headers: await authHeaders(),
-        body: JSON.stringify({ tenantId, truckId, pickups, commodity, treeTarp: needsTreeTarp(commodity, treeTarp) })
+        body: JSON.stringify({
+          tenantId,
+          truckId,
+          pickups,
+          commodity: emailPreview.commodity,
+          treeTarp: emailPreview.treeTarp,
+          pickupTime: emailPreview.pickupTime,
+          stops: emailPreview.stops,
+          subject: emailPreview.subject,
+          text: emailPreview.text
+        })
       });
       const data = await res.json();
       if (data?.token) {
         setRequest(data);
+        setPreviewOpen(false);
         setPickupOpen(false);
         setDetailsOpen(true);
       }
       if (!res.ok || data?.emailError) {
         const message = data?.emailError || data?.error || 'Could not email the quote link.';
         if (data?.token) setError(message);
-        else setPickupError(message);
+        else setPreviewError(message);
       }
     } catch (err) {
-      setPickupError(err instanceof Error ? err.message : 'Could not open a quote link.');
+      setPreviewError(err instanceof Error ? err.message : 'Could not email the quote link.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetQuotes = async (scope: 'choice' | 'quotes') => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/api/freight/quotes/reset', {
+        method: 'POST',
+        headers: await authHeaders(),
+        body: JSON.stringify({ tenantId, truckId, scope })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Could not reset the quotes.');
+      if (data?.token) setRequest(data);
+      setPendingReset('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not reset the quotes.');
     } finally {
       setBusy(false);
     }
@@ -222,7 +392,6 @@ export const FreightQuotePanel: React.FC<{
   };
 
   const chosen = request?.quotes.find((quote) => quote.id === request.chosenQuoteId);
-  const shownPickups = request?.pickups?.length ? request.pickups : request?.pickup ? [request.pickup] : [];
   const summary = chosen?.bookedAt
     ? `Booked · ETA ${formatQuoteDay(chosen.etaDate)} ${formatQuoteTime(chosen.etaTime)}`
     : chosen
@@ -254,7 +423,7 @@ export const FreightQuotePanel: React.FC<{
           <p className="text-[10px] font-bold uppercase tracking-wide text-ink-700">Freight quotes</p>
           <p className="mt-1 text-sm font-semibold text-gray-900">Truck type: {equipment}</p>
           <p className="mt-1 text-sm text-gray-600">
-            Get quotes emails the link to the carriers and brokers in Settings → Nursery. They open it and enter a rate. Use this rate emails them when you need the truck.
+            Enter the pickup, the drops, and the times. Get quote shows the email. Send is what emails the carriers. Undo clears a rate you picked. Reset quotes removes the rates so you can send again.
           </p>
         </div>
         <div className="flex gap-2">
@@ -315,28 +484,60 @@ export const FreightQuotePanel: React.FC<{
               Emailed the quote link to {request.requestEmailedTo.join(', ')}.
             </p>
           ) : null}
-          <div className="text-xs text-gray-600">
-            {shownPickups.map((address, index) => (
-              <p key={`${address}-${index}`} className="whitespace-pre-line">
-                Pickup {index + 1}: {address}
-              </p>
-            ))}
-            <p className="mt-1 text-gray-500">
-              {request.stops.length} {request.stops.length === 1 ? 'drop' : 'drops'} · {freightCommodity(request.commodity)}
-              {request.treeTarp ? ' · Driver needs a tree tarp' : ''}
-            </p>
-            {request.stops.map((stop, index) => (
-              <p key={`${stop.customer}-${index}`} className="mt-1 whitespace-pre-line">
-                Drop {index + 1}: {stop.customer}
-                {stop.address ? `\n${stop.address}` : ''}
-              </p>
-            ))}
-            {quoteWeightLabel(request.truckType || truckType) && (
-              <p className="mt-2 font-semibold text-gray-800">
-                {quoteWeightLabel(request.truckType || truckType)}
-              </p>
-            )}
-          </div>
+          {(request.requestedPickupTime || request.requestedDeliveryTime) && (
+            <div className="text-xs text-gray-600">
+              {request.requestedPickupTime ? (
+                <p>Pickup time: {formatQuoteTime(request.requestedPickupTime)}</p>
+              ) : null}
+              {request.requestedDeliveryTime ? (
+                <p>Delivery time: {formatQuoteTime(request.requestedDeliveryTime)}</p>
+              ) : null}
+            </div>
+          )}
+          {pendingReset === 'choice' && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+              <p>Undo this rate? This clears the choice on the truck. It does not email the carrier.</p>
+              <div className="mt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingReset('')}
+                  className="rounded-lg px-2 py-1 text-xs font-bold text-gray-600"
+                >
+                  Keep it
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => resetQuotes('choice')}
+                  className="rounded-lg bg-amber-800 px-2 py-1 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  Undo rate
+                </button>
+              </div>
+            </div>
+          )}
+          {pendingReset === 'quotes' && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+              <p>Reset quotes? This removes the rates on this truck. It does not email anyone. Send a new quote after you change the truck.</p>
+              <div className="mt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingReset('')}
+                  className="rounded-lg px-2 py-1 text-xs font-bold text-gray-600"
+                >
+                  Keep them
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => resetQuotes('quotes')}
+                  className="rounded-lg bg-amber-800 px-2 py-1 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  Reset quotes
+                </button>
+              </div>
+            </div>
+          )}
           {request.quotes.length === 0 ? (
             <p className="text-sm text-gray-500">No quotes yet. Open the link to enter one the way a carrier would.</p>
           ) : (
@@ -359,7 +560,17 @@ export const FreightQuotePanel: React.FC<{
                     </p>
                   </div>
                   {quote.id === request.chosenQuoteId ? (
-                    <span className="text-xs font-bold text-emerald-700">Using this rate</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-emerald-700">Using this rate</span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setPendingReset('choice')}
+                        className="rounded-lg border border-gray-200 px-2 py-1 text-xs font-bold text-gray-700 disabled:opacity-50"
+                      >
+                        Undo
+                      </button>
+                    </div>
                   ) : (
                     <button
                       type="button"
@@ -374,50 +585,26 @@ export const FreightQuotePanel: React.FC<{
               ))}
             </ul>
           )}
+          {request.quotes.length > 0 && pendingReset !== 'quotes' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setPendingReset('quotes')}
+              className="text-xs font-bold text-gray-500 disabled:opacity-50"
+            >
+              Reset quotes
+            </button>
+          )}
         </div>
       )}
 
       {pickupOpen && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/40 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
             <p className="text-[10px] font-bold uppercase tracking-wide text-ink-700">Pickup addresses</p>
             <h3 className="mt-1 text-lg font-bold text-gray-950">Where should the carrier pick up?</h3>
             <p className="mt-1 text-sm text-gray-600">Truck type: {equipment}</p>
-            <label className="mt-4 block text-xs font-bold uppercase tracking-wide text-ink-700" htmlFor="freight-commodity">
-              Commodity
-            </label>
-            <select
-              id="freight-commodity"
-              value={commodity}
-              onChange={(event) => {
-                const next = event.target.value;
-                setCommodity(next);
-                if (next !== 'Trees') setTreeTarp(false);
-              }}
-              className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm"
-            >
-              {FREIGHT_COMMODITIES.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-            </select>
-            {commodity === 'Trees' && (
-              <label className="mt-3 flex items-start gap-2 text-sm text-gray-800">
-                <input
-                  id="freight-tree-tarp"
-                  type="checkbox"
-                  className="mt-1"
-                  checked={treeTarp}
-                  onChange={(event) => setTreeTarp(event.target.checked)}
-                />
-                <span>
-                  <span className="font-semibold text-gray-900">Driver needs a tree tarp</span>
-                  <span className="block text-gray-500">Carriers will see this on the quote.</span>
-                </span>
-              </label>
-            )}
-            <div className="mt-4 max-h-[60vh] space-y-3 overflow-y-auto">
+            <div className="mt-4 space-y-3">
               {pickupRows.map((row, index) => {
                 const quoteNumber = pickupRows
                   .slice(0, index + 1)
@@ -510,6 +697,126 @@ export const FreightQuotePanel: React.FC<{
                 Add pickup
               </button>
             </div>
+            <label className="mt-4 block text-xs font-bold uppercase tracking-wide text-ink-700" htmlFor="freight-pickup-time">
+              Pickup time
+              <input
+                id="freight-pickup-time"
+                type="time"
+                value={pickupTime}
+                onChange={(event) => setPickupTime(event.target.value)}
+                className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm font-normal normal-case tracking-normal"
+              />
+            </label>
+            <h3 className="mt-6 text-lg font-bold text-gray-950">Where should the carrier drop?</h3>
+            <p className="mt-1 text-sm text-gray-600">Filled in from the bill of lading. Change an address if it looks wrong.</p>
+            <div className="mt-3 space-y-3">
+              {dropsLoading && <p className="text-sm text-gray-500">Loading the drops…</p>}
+              {!dropsLoading && dropRows.length === 0 && (
+                <p className="text-sm text-amber-800">No delivery addresses yet.</p>
+              )}
+              {dropRows.map((stop, index) => (
+                <div key={`drop-${index}`} className="rounded-xl border border-gray-200 px-3 py-2">
+                  <p className="text-xs font-bold uppercase tracking-wide text-ink-700">Drop {index + 1}</p>
+                  <p className="mt-1 text-sm font-semibold text-gray-900">{stop.customer}</p>
+                  <textarea
+                    value={stop.address}
+                    rows={3}
+                    aria-label={`Drop ${index + 1} address`}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setDropRows((current) =>
+                        current.map((item, itemIndex) => (itemIndex === index ? { ...item, address: value } : item))
+                      );
+                    }}
+                    className="mt-2 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm text-gray-900"
+                  />
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <label className="block text-xs font-bold uppercase tracking-wide text-ink-700">
+                      Delivery date
+                      <input
+                        type="date"
+                        value={stop.deliveryDate}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setDropRows((current) =>
+                            current.map((item, itemIndex) =>
+                              itemIndex === index ? { ...item, deliveryDate: value } : item
+                            )
+                          );
+                        }}
+                        className="mt-1 w-full rounded-xl border border-gray-300 px-2 py-2 text-sm font-normal normal-case tracking-normal text-gray-900"
+                      />
+                    </label>
+                    <label className="block text-xs font-bold uppercase tracking-wide text-ink-700">
+                      Delivery time
+                      <input
+                        type="time"
+                        value={stop.deliveryTime}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setDropRows((current) =>
+                            current.map((item, itemIndex) =>
+                              itemIndex === index ? { ...item, deliveryTime: value } : item
+                            )
+                          );
+                        }}
+                        className="mt-1 w-full rounded-xl border border-gray-300 px-2 py-2 text-sm font-normal normal-case tracking-normal text-gray-900"
+                      />
+                    </label>
+                  </div>
+                  <label className="mt-2 block text-xs font-bold uppercase tracking-wide text-ink-700">
+                    Receiver cutoff <span className="font-normal normal-case tracking-normal text-gray-500">optional</span>
+                    <input
+                      type="time"
+                      value={stop.cutoffTime}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setDropRows((current) =>
+                          current.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, cutoffTime: value } : item
+                          )
+                        );
+                      }}
+                      className="mt-1 w-full rounded-xl border border-gray-300 px-2 py-2 text-sm font-normal normal-case tracking-normal text-gray-900"
+                    />
+                  </label>
+                </div>
+              ))}
+            </div>
+            <label className="mt-4 block text-xs font-bold uppercase tracking-wide text-ink-700" htmlFor="freight-commodity">
+              Commodity
+            </label>
+            <select
+              id="freight-commodity"
+              value={commodity}
+              onChange={(event) => {
+                const next = event.target.value;
+                setCommodity(next);
+                if (next !== 'Trees') setTreeTarp(false);
+              }}
+              className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm"
+            >
+              {FREIGHT_COMMODITIES.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+            {commodity === 'Trees' && (
+              <label className="mt-3 flex items-start gap-2 text-sm text-gray-800">
+                <input
+                  id="freight-tree-tarp"
+                  type="checkbox"
+                  className="mt-1"
+                  checked={treeTarp}
+                  onChange={(event) => setTreeTarp(event.target.checked)}
+                />
+                <span>
+                  <span className="font-semibold text-gray-900">Driver needs a tree tarp</span>
+                  <span className="block text-gray-500">Carriers will see this on the quote.</span>
+                </span>
+              </label>
+            )}
             {pickupError && <p className="mt-3 text-xs font-semibold text-red-700">{pickupError}</p>}
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -521,11 +828,11 @@ export const FreightQuotePanel: React.FC<{
               </button>
               <button
                 type="button"
-                disabled={busy}
-                onClick={confirmQuotes}
+                disabled={busy || dropsLoading}
+                onClick={openPreview}
                 className="rounded-xl bg-ink-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
               >
-                Get quotes
+                Get quote
               </button>
             </div>
           </div>
@@ -533,6 +840,39 @@ export const FreightQuotePanel: React.FC<{
       )}
     </div>
     </div>
+    )}
+    {previewOpen && emailPreview && (
+      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4">
+        <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+          <p className="text-[10px] font-bold uppercase tracking-wide text-ink-700">Email preview</p>
+          <h3 className="mt-1 text-lg font-bold text-gray-950">Check this before it sends</h3>
+          <p className="mt-1 text-sm text-gray-600">To: {emailPreview.to.join(', ') || 'No carrier emails saved'}</p>
+          <p className="mt-2 text-xs text-gray-500">
+            This is the email. {'{{quoteLink}}'} becomes the real link when you send.
+          </p>
+          <p className="mt-4 text-xs font-bold uppercase tracking-wide text-ink-700">Subject</p>
+          <p className="mt-1 text-sm font-semibold text-gray-900">{emailPreview.subject}</p>
+          <pre className="mt-4 whitespace-pre-wrap rounded-xl border border-gray-200 bg-gray-50 px-3 py-3 font-sans text-sm text-gray-900">{emailPreview.text}</pre>
+          {previewError && <p className="mt-3 text-xs font-semibold text-red-700">{previewError}</p>}
+          <div className="mt-5 flex justify-end gap-2">
+            <button
+              type="button"
+              className="rounded-xl px-3 py-2 text-sm font-bold text-gray-600"
+              onClick={() => setPreviewOpen(false)}
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={sendPreview}
+              className="rounded-xl bg-ink-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
+            >
+              Send
+            </button>
+          </div>
+        </div>
+      </div>
     )}
     </>
   );

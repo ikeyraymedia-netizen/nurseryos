@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import express from 'express';
 import {
+  FREIGHT_QUOTE_LINK,
   freightAcceptanceEmail,
   freightRequestEmail,
   freightCarrierDrafts,
@@ -205,6 +206,8 @@ function publicPayload(docId: string, data: Record<string, unknown>, url: string
     nurseryName: String(data.nurseryName || ''),
     pickup: shown[0] || '',
     pickups: shown,
+    requestedPickupTime: optionalQuoteTime(data.requestedPickupTime),
+    requestedDeliveryTime: optionalQuoteTime(data.requestedDeliveryTime),
     stops: Array.isArray(data.stops) ? data.stops : [],
     totalWeightLbs: Number(data.totalWeightLbs) || 0,
     quotes: asReplies(data.quotes),
@@ -219,12 +222,86 @@ function publicPayload(docId: string, data: Record<string, unknown>, url: string
 }
 
 function quoteEmailHtml(text: string, url: string): string {
+  const linked = escapeHtml(url);
   return text
     .split('\n\n')
-    .map((part) =>
-      part === url ? `<p><a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>` : `<p>${escapeHtml(part)}</p>`
-    )
+    .map((part) => {
+      const html = escapeHtml(part).replaceAll('\n', '<br />').replaceAll(linked, `<a href="${linked}">${linked}</a>`);
+      return `<p>${html}</p>`;
+    })
     .join('');
+}
+
+function optionalQuoteTime(value: unknown): string {
+  const time = String(value || '').trim();
+  return isQuoteTime(time) ? time : '';
+}
+
+function cleanClientStops(value: unknown, fallback: FreightQuoteStop[]): FreightQuoteStop[] {
+  if (!Array.isArray(value) || value.length === 0) return fallback;
+  const stops = value.slice(0, 20).map((row) => {
+    const record = row && typeof row === 'object' ? (row as Record<string, unknown>) : {};
+    const stop = freightStop({
+      customerName: String(record.customer || ''),
+      shippingAddress: String(record.address || ''),
+      weightLbs: 0
+    });
+    const time = optionalQuoteTime(record.time);
+    const deliveryDate = String(record.deliveryDate || '').trim();
+    const deliveryTime = optionalQuoteTime(record.deliveryTime);
+    const cutoffTime = optionalQuoteTime(record.cutoffTime);
+    return {
+      ...stop,
+      ...(time ? { time } : {}),
+      ...(isQuoteDate(deliveryDate) ? { deliveryDate } : {}),
+      ...(deliveryTime ? { deliveryTime } : {}),
+      ...(cutoffTime ? { cutoffTime } : {})
+    };
+  });
+  return stops.some((stop) => stop.address || stop.customer !== 'Delivery') ? stops : fallback;
+}
+
+function requestMailFrom(input: {
+  nurseryName: string;
+  truckName: string;
+  truckType: string;
+  loadingDate: string;
+  commodity: string;
+  treeTarp: boolean;
+  pickups: string[];
+  stops: FreightQuoteStop[];
+  pickupTime: string;
+  url: string;
+}): { subject: string; text: string } {
+  return freightRequestEmail({
+    nurseryName: input.nurseryName,
+    truckName: input.truckName,
+    truckType: input.truckType,
+    loadingDate: input.loadingDate,
+    commodity: input.commodity,
+    treeTarp: input.treeTarp,
+    pickups: input.pickups,
+    stops: input.stops,
+    weightLabel: quoteWeightLabel(input.truckType),
+    pickupTime: input.pickupTime,
+    url: input.url
+  });
+}
+
+function emailToSend(input: {
+  subject: unknown;
+  text: unknown;
+  fallback: { subject: string; text: string };
+  url: string;
+}): { subject: string; text: string } {
+  const subject = String(input.subject || '').trim().slice(0, 180) || input.fallback.subject;
+  let text = String(input.text || '').replace(/\u0000/g, '').trim().slice(0, 12000);
+  if (!text) return { subject, text: input.fallback.text };
+  text = text.split(FREIGHT_QUOTE_LINK).join(input.url);
+  if (!text.includes(input.url)) {
+    text = `${text}\n\nOpen this link and enter your rate:\n\n${input.url}`;
+  }
+  return { subject, text };
 }
 
 const recentSubmits = new Map<string, number[]>();
@@ -247,6 +324,8 @@ function quotePage(input: {
   commodity: string;
   treeTarp: boolean;
   pickups: string[];
+  pickupTime?: string;
+  deliveryTime?: string;
   stops: FreightQuoteStop[];
   totalWeightLbs: number;
   chosen: FreightQuoteReply | null;
@@ -263,6 +342,9 @@ function quotePage(input: {
       })
     : '';
   const addressHtml = (address: string) => escapeHtml(address).replace(/\n/g, '<br />');
+  const pickupClock = input.pickupTime && isQuoteTime(input.pickupTime) ? formatQuoteTime(input.pickupTime) : '';
+  const deliveryClock =
+    input.deliveryTime && isQuoteTime(input.deliveryTime) ? formatQuoteTime(input.deliveryTime) : '';
   const pickups = input.pickups
     .map(
       (address, index) =>
@@ -272,8 +354,19 @@ function quotePage(input: {
   const stops = input.stops
     .map((stop, index) => {
       const address = String(stop.address || '').trim();
+      const deliveryDay = stop.deliveryDate && isQuoteDate(stop.deliveryDate) ? formatQuoteDay(stop.deliveryDate) : '';
+      const deliveryClock =
+        stop.deliveryTime && isQuoteTime(stop.deliveryTime) ? formatQuoteTime(stop.deliveryTime) : '';
+      const cutoff = stop.cutoffTime && isQuoteTime(stop.cutoffTime) ? formatQuoteTime(stop.cutoffTime) : '';
+      const deliveryLine = deliveryDay
+        ? `Delivery: ${deliveryDay}${deliveryClock ? ` at ${deliveryClock}` : ''}`
+        : deliveryClock
+          ? `Delivery time: ${deliveryClock}`
+          : '';
       return `<li><strong>Drop ${index + 1}.</strong> ${escapeHtml(stop.customer)}
-        <span>${address ? addressHtml(address) : 'No delivery address on the bill of lading'}</span></li>`;
+        <span>${address ? addressHtml(address) : 'No delivery address on the bill of lading'}</span>
+        ${deliveryLine ? `<span>${escapeHtml(deliveryLine)}</span>` : ''}
+        ${cutoff ? `<span>Receiver cutoff: ${escapeHtml(cutoff)}</span>` : ''}</li>`;
     })
     .join('');
   const weightLabel = quoteWeightLabel(input.truckType);
@@ -338,12 +431,14 @@ function quotePage(input: {
     ${banner}
     <section class="card">
       <p class="kicker">Pickups</p>
+      ${pickupClock ? `<p class="meta">Pickup time: ${escapeHtml(pickupClock)}</p>` : ''}
       <ol>${pickups || '<li>Pickup address not on file</li>'}</ol>
     </section>
     <section class="card">
       <p class="kicker">Drops</p>
       <p class="meta">${input.stops.length} ${input.stops.length === 1 ? 'drop' : 'drops'}</p>
       <ol>${stops}</ol>
+      ${deliveryClock ? `<p class="meta">Delivery time: ${escapeHtml(deliveryClock)}</p>` : ''}
       ${weightLabel ? `<p class="weight">${escapeHtml(weightLabel)}</p>` : ''}
     </section>
     ${booking}
@@ -382,6 +477,63 @@ function quotePage(input: {
 }
 
 export function registerFreightQuoteRoutes(app: express.Express): void {
+  app.post('/api/freight/quotes/preview', async (req, res) => {
+    try {
+      const tenantId = String(req.body?.tenantId || '');
+      const truckId = String(req.body?.truckId || '');
+      if (!tenantId || !truckId) {
+        res.status(400).json({ error: 'Missing truck.' });
+        return;
+      }
+      await requireQuoteUser(req, tenantId);
+      const pickups = cleanPickupAddresses(req.body?.pickups);
+      if (pickups.length === 0) {
+        res.status(400).json({ error: 'Choose at least one pickup address.' });
+        return;
+      }
+      const carriers = await loadFreightCarriers(tenantId);
+      if (carriers.length === 0) {
+        res.status(400).json({
+          error: 'Add carrier and broker emails in Settings → Nursery before getting quotes.'
+        });
+        return;
+      }
+      const snapshot = await loadSnapshot(tenantId, truckId);
+      const commodity = freightCommodity(req.body?.commodity);
+      const treeTarp = needsTreeTarp(req.body?.commodity, req.body?.treeTarp);
+      const mail = requestMailFrom({
+        nurseryName: snapshot.nurseryName,
+        truckName: snapshot.truckName,
+        truckType: snapshot.truckType,
+        loadingDate: snapshot.loadingDate,
+        commodity,
+        treeTarp,
+        pickups,
+        stops: snapshot.stops,
+        pickupTime: '',
+        url: FREIGHT_QUOTE_LINK
+      });
+      res.json({
+        to: carriers.map((carrier) => carrier.email),
+        nurseryName: snapshot.nurseryName,
+        truckName: snapshot.truckName,
+        truckType: snapshot.truckType,
+        loadingDate: snapshot.loadingDate,
+        commodity,
+        treeTarp,
+        weightLabel: quoteWeightLabel(snapshot.truckType),
+        pickups,
+        stops: snapshot.stops,
+        subject: mail.subject,
+        text: mail.text
+      });
+    } catch (err) {
+      if (sendAuthError(res, err)) return;
+      const status = (err as { status?: number }).status || 500;
+      res.status(status).json({ error: (err as Error).message || 'Could not preview the quote email.' });
+    }
+  });
+
   app.post('/api/freight/quotes', async (req, res) => {
     try {
       const tenantId = String(req.body?.tenantId || '');
@@ -404,6 +556,19 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         return;
       }
       const snapshot = await loadSnapshot(tenantId, truckId);
+      const commodity = freightCommodity(req.body?.commodity);
+      const treeTarp = needsTreeTarp(req.body?.commodity, req.body?.treeTarp);
+      const pickupTime = optionalQuoteTime(req.body?.pickupTime);
+      const deliveryTime = optionalQuoteTime(req.body?.deliveryTime);
+      if (String(req.body?.pickupTime || '').trim() && !pickupTime) {
+        res.status(400).json({ error: 'Enter a pickup time like 8:30 AM, or leave it blank.' });
+        return;
+      }
+      if (String(req.body?.deliveryTime || '').trim() && !deliveryTime) {
+        res.status(400).json({ error: 'Enter a delivery time like 2:00 PM, or leave it blank.' });
+        return;
+      }
+      const stops = cleanClientStops(req.body?.stops, snapshot.stops);
       const existing = await findRequest(tenantId, truckId);
       const token = existing?.id || crypto.randomBytes(18).toString('base64url');
       const now = new Date().toISOString();
@@ -413,8 +578,11 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
           truckId,
           pickups,
           pickup: pickups[0],
-          commodity: freightCommodity(req.body?.commodity),
-          treeTarp: needsTreeTarp(req.body?.commodity, req.body?.treeTarp),
+          stops,
+          requestedPickupTime: pickupTime,
+          requestedDeliveryTime: deliveryTime,
+          commodity,
+          treeTarp,
           createdAt: existing?.data()?.createdAt || now,
           updatedAt: now,
           quotes: asReplies(existing?.data()?.quotes),
@@ -426,11 +594,22 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
       const url = `${originFrom(req)}/quote/${token}`;
       const quoteRef = quoteCollection(tenantId).doc(token);
       try {
-        const mail = freightRequestEmail({
-          nurseryName: snapshot.nurseryName,
-          truckName: snapshot.truckName,
-          loadingDate: snapshot.loadingDate,
-          url
+        const mail = emailToSend({
+          subject: req.body?.subject,
+          text: req.body?.text,
+          url,
+          fallback: requestMailFrom({
+            nurseryName: snapshot.nurseryName,
+            truckName: snapshot.truckName,
+            truckType: snapshot.truckType,
+            loadingDate: snapshot.loadingDate,
+            commodity,
+            treeTarp,
+            pickups,
+            stops,
+            pickupTime,
+            url
+          })
         });
         await sendTenantInvoiceEmail({
           tenantId,
@@ -556,6 +735,38 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
     }
   });
 
+  app.post('/api/freight/quotes/reset', async (req, res) => {
+    try {
+      const tenantId = String(req.body?.tenantId || '');
+      const truckId = String(req.body?.truckId || '');
+      const scope = String(req.body?.scope || '');
+      if (!tenantId || !truckId) {
+        res.status(400).json({ error: 'Missing truck.' });
+        return;
+      }
+      if (scope !== 'choice' && scope !== 'quotes') {
+        res.status(400).json({ error: 'Choose undo or reset quotes.' });
+        return;
+      }
+      await requireQuoteUser(req, tenantId);
+      const existing = await findRequest(tenantId, truckId);
+      if (!existing) {
+        res.status(404).json({ error: 'This truck has no quotes to reset.' });
+        return;
+      }
+      const patch =
+        scope === 'quotes'
+          ? { quotes: [], chosenQuoteId: null, updatedAt: new Date().toISOString() }
+          : { chosenQuoteId: null, updatedAt: new Date().toISOString() };
+      await existing.ref.set(patch, { merge: true });
+      const saved = await existing.ref.get();
+      res.json(publicPayload(existing.id, saved.data() || {}, `${originFrom(req)}/quote/${existing.id}`));
+    } catch (err) {
+      if (sendAuthError(res, err)) return;
+      res.status(500).json({ error: (err as Error).message || 'Could not reset the quotes.' });
+    }
+  });
+
   app.get('/api/freight/carriers', async (req, res) => {
     try {
       const tenantId = String(req.query.tenantId || '');
@@ -645,6 +856,8 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
           commodity: freightCommodity(data.commodity),
           treeTarp: needsTreeTarp(data.commodity, data.treeTarp),
           pickups: publicPayload(token, data, '').pickups,
+          pickupTime: optionalQuoteTime(data.requestedPickupTime),
+          deliveryTime: optionalQuoteTime(data.requestedDeliveryTime),
           stops: Array.isArray(data.stops) ? (data.stops as FreightQuoteStop[]) : [],
           totalWeightLbs: Number(data.totalWeightLbs) || 0,
           chosen: asReplies(data.quotes).find((quote) => quote.id === String(data.chosenQuoteId || '')) || null,
@@ -676,6 +889,8 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
           commodity: freightCommodity(data.commodity),
           treeTarp: needsTreeTarp(data.commodity, data.treeTarp),
           pickups: publicPayload(token, data, '').pickups,
+          pickupTime: optionalQuoteTime(data.requestedPickupTime),
+          deliveryTime: optionalQuoteTime(data.requestedDeliveryTime),
           stops: Array.isArray(data.stops) ? (data.stops as FreightQuoteStop[]) : [],
           totalWeightLbs: Number(data.totalWeightLbs) || 0,
           chosen: asReplies(data.quotes).find((quote) => quote.id === String(data.chosenQuoteId || '')) || null,

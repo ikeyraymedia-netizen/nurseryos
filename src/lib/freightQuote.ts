@@ -24,6 +24,23 @@ export interface FreightQuoteStop {
   city: string;
   address: string;
   weightLbs: number;
+  /** Optional time the nursery wants this drop, HH:mm. Empty when they did not set one. */
+  time?: string;
+  deliveryDate?: string;
+  deliveryTime?: string;
+  /** Optional receiver cutoff, HH:mm. Empty when the nursery did not set one. */
+  cutoffTime?: string;
+}
+
+/** The morning after the truck's load date, used as the starting delivery day. */
+export function nextQuoteDay(isoDate: string): string {
+  if (!isQuoteDate(isoDate)) return '';
+  const [year, month, day] = isoDate.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  date.setDate(date.getDate() + 1);
+  const monthText = String(date.getMonth() + 1).padStart(2, '0');
+  const dayText = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${monthText}-${dayText}`;
 }
 
 export interface FreightQuoteReply {
@@ -196,17 +213,79 @@ export function freightCarrierDrafts(
   return { carriers };
 }
 
+/** Replaced with the real quote link when the email is sent. */
+export const FREIGHT_QUOTE_LINK = '{{quoteLink}}';
+
 export function freightRequestEmail(input: {
   nurseryName: string;
   truckName: string;
+  truckType?: string;
   loadingDate: string;
+  commodity?: string;
+  treeTarp?: boolean;
+  pickups?: string[];
+  stops?: {
+    customer?: string;
+    address?: string;
+    deliveryDate?: string;
+    deliveryTime?: string;
+    cutoffTime?: string;
+  }[];
+  weightLabel?: string;
+  pickupTime?: string;
   url: string;
 }): { subject: string; text: string } {
   const when = isQuoteDate(input.loadingDate) ? formatQuoteDay(input.loadingDate) : '';
-  const subject = `Freight quote — ${input.truckName}`;
+  const pickupClock =
+    input.pickupTime && isQuoteTime(input.pickupTime) ? formatQuoteTime(input.pickupTime) : '';
+  const pickupWhen = [when ? `Pickup is ${when}` : '', pickupClock ? `at ${pickupClock}` : '']
+    .filter(Boolean)
+    .join(' ');
+  const pickupLines = (input.pickups || [])
+    .map((address) => address.trim())
+    .filter(Boolean)
+    .map((address, index) => `Pickup ${index + 1}\n${address}`);
+  const dropLines = (input.stops || []).map((stop, index) => {
+    const customer = String(stop.customer || 'Delivery').trim() || 'Delivery';
+    const address = String(stop.address || '').trim();
+    const deliveryDay =
+      stop.deliveryDate && isQuoteDate(stop.deliveryDate) ? formatQuoteDay(stop.deliveryDate) : '';
+    const deliveryClock =
+      stop.deliveryTime && isQuoteTime(stop.deliveryTime) ? formatQuoteTime(stop.deliveryTime) : '';
+    const cutoff =
+      stop.cutoffTime && isQuoteTime(stop.cutoffTime) ? formatQuoteTime(stop.cutoffTime) : '';
+    const deliveryLine = deliveryDay
+      ? `Delivery: ${deliveryDay}${deliveryClock ? ` at ${deliveryClock}` : ''}`
+      : deliveryClock
+        ? `Delivery time: ${deliveryClock}`
+        : '';
+    return [
+      `Drop ${index + 1}: ${customer}`,
+      address,
+      deliveryLine,
+      cutoff ? `Receiver cutoff: ${cutoff}` : ''
+    ]
+      .filter(Boolean)
+      .join('\n');
+  });
+  const facts = [
+    `Truck: ${input.truckName}`,
+    when ? `Loading: ${when}` : '',
+    input.truckType?.trim() ? `Truck type: ${input.truckType.trim()}` : '',
+    input.commodity?.trim() ? `Commodity: ${input.commodity.trim()}` : '',
+    input.treeTarp ? 'Driver needs a tree tarp.' : '',
+    input.weightLabel?.trim() ? `Weight: ${input.weightLabel.trim()}` : ''
+  ].filter(Boolean);
+  const nursery = input.nurseryName.trim() || 'Nursery';
+  const brand = /Co$/i.test(nursery) ? `${nursery}.` : nursery;
+  const subject = [brand, 'Freight Quote', input.truckType?.trim(), input.truckName.trim()]
+    .filter(Boolean)
+    .join(' ');
   const text = [
     `${input.nurseryName} needs a rate for this truck.`,
-    when ? `Pickup is ${when}.` : '',
+    facts.join('\n'),
+    ['Pickups', pickupWhen ? `${pickupWhen}.` : '', ...pickupLines].filter(Boolean).join('\n\n'),
+    dropLines.length ? ['Drops', ...dropLines].join('\n\n') : '',
     'Open this link and enter your rate:',
     input.url
   ]

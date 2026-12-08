@@ -333,6 +333,30 @@ function quotePage(input: {
   sent?: boolean;
   booked?: boolean;
 }): string {
+  if (input.sent) {
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Quote submitted</title>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"; background: #f4f7f8; color: #142126; }
+    main { max-width: 34rem; margin: 0 auto; padding: 4.5rem 1rem 3rem; text-align: center; }
+    .kicker { letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.72rem; color: #0e7490; font-weight: 700; }
+    h1 { font-size: 1.7rem; margin: 0.45rem 0 0.6rem; }
+    p { color: #3d5156; font-size: 1.05rem; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="kicker">${escapeHtml(input.nurseryName)}</p>
+    <h1>Quote submitted</h1>
+    <p>Thank you. ${escapeHtml(input.nurseryName)} has your rate.</p>
+  </main>
+</body>
+</html>`;
+  }
   const dateLabel = input.loadingDate
     ? new Date(`${input.loadingDate}T00:00:00`).toLocaleDateString('en-US', {
         weekday: 'long',

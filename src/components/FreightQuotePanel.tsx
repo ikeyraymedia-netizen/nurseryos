@@ -30,6 +30,12 @@ async function authHeaders(): Promise<HeadersInit> {
   return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 }
 
+function previewEmailText(text: string): string {
+  return text
+    .replace(/\n*Open this link and enter your rate:\s*\n+\{\{quoteLink\}\}\s*$/i, '')
+    .trim();
+}
+
 function money(amount: number): string {
   return amount.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 }
@@ -227,11 +233,11 @@ export const FreightQuotePanel: React.FC<{
       const deliveryDate = nextQuoteDay(String(data.loadingDate || ''));
       setDropRows(
         Array.isArray(data.stops)
-          ? data.stops.map((stop: { customer?: string; address?: string }) => ({
+          ? data.stops.map((stop: { customer?: string; address?: string }, index: number) => ({
               customer: String(stop?.customer || 'Delivery'),
               address: String(stop?.address || ''),
               deliveryDate,
-              deliveryTime: '07:00',
+              deliveryTime: index === 0 ? '07:00' : '',
               cutoffTime: ''
             }))
           : []
@@ -847,12 +853,9 @@ export const FreightQuotePanel: React.FC<{
           <p className="text-[10px] font-bold uppercase tracking-wide text-ink-700">Email preview</p>
           <h3 className="mt-1 text-lg font-bold text-gray-950">Check this before it sends</h3>
           <p className="mt-1 text-sm text-gray-600">To: {emailPreview.to.join(', ') || 'No carrier emails saved'}</p>
-          <p className="mt-2 text-xs text-gray-500">
-            This is the email. {'{{quoteLink}}'} becomes the real link when you send.
-          </p>
           <p className="mt-4 text-xs font-bold uppercase tracking-wide text-ink-700">Subject</p>
           <p className="mt-1 text-sm font-semibold text-gray-900">{emailPreview.subject}</p>
-          <pre className="mt-4 whitespace-pre-wrap rounded-xl border border-gray-200 bg-gray-50 px-3 py-3 font-sans text-sm text-gray-900">{emailPreview.text}</pre>
+          <pre className="mt-4 whitespace-pre-wrap rounded-xl border border-gray-200 bg-gray-50 px-3 py-3 font-sans text-sm text-gray-900">{previewEmailText(emailPreview.text)}</pre>
           {previewError && <p className="mt-3 text-xs font-semibold text-red-700">{previewError}</p>}
           <div className="mt-5 flex justify-end gap-2">
             <button

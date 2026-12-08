@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteWeightLabel, totalStopWeight } from './freightQuote.ts';
+import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, quoteWeightLabel, totalStopWeight } from './freightQuote.ts';
 
 test('city and state come from the last address line', () => {
   assert.equal(cityState('11428 US 165\nForest Hill, LA 71430'), 'Forest Hill, LA');
@@ -142,6 +142,14 @@ test('using a rate writes the booking email', () => {
   assert.match(mail.text, /\$1,850\.00/);
   assert.match(mail.text, /pickup time/i);
   assert.match(mail.text, /#book/);
+});
+
+test('a carrier quote keeps a real email and a 10-digit cell number', () => {
+  assert.equal(quoteEmail(' Dispatch@Carrier.Example '), 'dispatch@carrier.example');
+  assert.equal(quoteEmail('not-an-email'), '');
+  assert.equal(quotePhone('3185550100'), '(318) 555-0100');
+  assert.equal(quotePhone('+1 (318) 555-0100'), '(318) 555-0100');
+  assert.equal(quotePhone('555-0100'), '');
 });
 
 test('pickup addresses keep the nursery and any extra stops, without blanks', () => {

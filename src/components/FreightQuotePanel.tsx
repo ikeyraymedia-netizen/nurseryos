@@ -455,6 +455,11 @@ export const FreightQuotePanel: React.FC<{
       {chosen && (
         <p className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">
           Chosen rate {money(chosen.amount)} from {chosen.carrierName}.
+          {(chosen.email || chosen.phone) && (
+            <span className="mt-1 block font-medium">
+              {[chosen.email, chosen.phone].filter(Boolean).join(' · ')}
+            </span>
+          )}
           {request?.emailedTo?.length ? ` Emailed ${request.emailedTo.join(', ')}.` : ''}
           {chosen.bookedAt
             ? ` Booked. Pickup ${formatQuoteTime(chosen.pickupTime)}. ETA ${formatQuoteDay(chosen.etaDate)} at ${formatQuoteTime(chosen.etaTime)}.`
@@ -557,6 +562,11 @@ export const FreightQuotePanel: React.FC<{
                     <p className="text-sm font-bold text-gray-900">
                       {quote.carrierName} · {money(quote.amount)}
                     </p>
+                    {(quote.email || quote.phone) && (
+                      <p className="text-xs font-semibold text-gray-800">
+                        {[quote.email, quote.phone].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
                     <p className="text-xs text-gray-500">
                       {quote.pickupDate
                         ? `Pickup ${formatQuoteDay(quote.pickupDate)} ${formatQuoteTime(quote.pickupTime)} · Delivery ${formatQuoteDay(quote.deliveryDate)} ${formatQuoteTime(quote.deliveryTime)}`

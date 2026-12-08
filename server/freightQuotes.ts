@@ -16,6 +16,8 @@ import {
   freightStop,
   isQuoteDate,
   isQuoteTime,
+  quoteEmail,
+  quotePhone,
   quoteWeightLabel,
   totalStopWeight
 } from '../src/lib/freightQuote';
@@ -111,6 +113,8 @@ function asReplies(value: unknown): FreightQuoteReply[] {
         deliveryDate: String(quote.deliveryDate || '').slice(0, 10),
         deliveryTime: String(quote.deliveryTime || '').slice(0, 5),
         note: String(quote.note || '').slice(0, 240),
+        email: quoteEmail(quote.email),
+        phone: quotePhone(quote.phone),
         submittedAt: String(quote.submittedAt || ''),
         bookedAt: String(quote.bookedAt || ''),
         etaDate: String(quote.etaDate || '').slice(0, 10),
@@ -424,6 +428,10 @@ function quotePage(input: {
     : `<form class="card" method="post" action="/quote/${encodeURIComponent(input.token)}">
       <label for="carrierName">Carrier</label>
       <input id="carrierName" name="carrierName" required maxlength="80" placeholder="Cajun Freight" />
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" required maxlength="120" placeholder="dispatch@carrier.com" />
+      <label for="phone">Cell number</label>
+      <input id="phone" name="phone" type="tel" required inputmode="tel" maxlength="20" placeholder="(318) 555-0100" />
       <label for="amount">Rate</label>
       <input id="amount" name="amount" required inputmode="decimal" placeholder="1850" />
       <div class="when">
@@ -934,6 +942,8 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         return;
       }
       const carrierName = String(req.body?.carrierName || '').trim().slice(0, 80);
+      const email = quoteEmail(req.body?.email);
+      const phone = quotePhone(req.body?.phone);
       const pickupDate = String(data.loadingDate || '').trim();
       const pickupTime = String(req.body?.pickupTime || '').trim();
       const deliveryDate = String(req.body?.deliveryDate || '').trim();
@@ -942,6 +952,8 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
       const amount = Number(String(req.body?.amount || '').replace(/[$,]/g, ''));
       if (
         !carrierName ||
+        !email ||
+        !phone ||
         !isQuoteDate(pickupDate) ||
         !isQuoteTime(pickupTime) ||
         !isQuoteDate(deliveryDate) ||
@@ -950,7 +962,7 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         amount <= 0 ||
         amount > 1000000
       ) {
-        res.status(400).type('html').send(page('Enter the carrier, a rate, a pickup time, and a delivery day and time.'));
+        res.status(400).type('html').send(page('Enter the carrier, an email, a cell number, a rate, a pickup time, and a delivery day and time.'));
         return;
       }
       const quotes = asReplies(data.quotes);
@@ -964,6 +976,8 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         deliveryDate,
         deliveryTime,
         note,
+        email,
+        phone,
         submittedAt: new Date().toISOString(),
         bookedAt: '',
         etaDate: '',

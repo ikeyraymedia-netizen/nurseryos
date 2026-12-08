@@ -53,6 +53,8 @@ export interface FreightQuoteReply {
   deliveryDate: string;
   deliveryTime: string;
   note: string;
+  email: string;
+  phone: string;
   submittedAt: string;
   bookedAt: string;
   etaDate: string;
@@ -190,6 +192,20 @@ export interface FreightCarrierContact {
 
 function carrierEmailOk(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+/** The address a carrier typed with their rate. Blank when it is not a real email. */
+export function quoteEmail(value: unknown): string {
+  const email = String(value || '').trim().toLowerCase().slice(0, 120);
+  return carrierEmailOk(email) ? email : '';
+}
+
+/** A 10-digit cell number, shown as (318) 555-0100. Blank when it is too short. */
+export function quotePhone(value: unknown): string {
+  const digits = String(value || '').replace(/\D/g, '');
+  const local = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+  if (local.length !== 10) return '';
+  return `(${local.slice(0, 3)}) ${local.slice(3, 6)}-${local.slice(6)}`;
 }
 
 /** Blank rows are skipped. A row with a name or a bad email is rejected. */

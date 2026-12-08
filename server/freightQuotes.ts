@@ -655,7 +655,8 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         await sendTenantInvoiceEmail({
           tenantId,
           to: carriers[0].email,
-          cc: carriers.slice(1).map((carrier) => carrier.email),
+          bcc: carriers.map((carrier) => carrier.email),
+          blindCopy: true,
           subject: mail.subject,
           text: mail.text,
           html: quoteEmailHtml(mail.text, url),
@@ -747,7 +748,8 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         await sendTenantInvoiceEmail({
           tenantId,
           to: carriers[0].email,
-          cc: carriers.slice(1).map((carrier) => carrier.email),
+          bcc: carriers.map((carrier) => carrier.email),
+          blindCopy: true,
           subject: mail.subject,
           text: mail.text,
           html: quoteEmailHtml(mail.text, url),

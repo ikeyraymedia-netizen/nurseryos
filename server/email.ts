@@ -230,11 +230,29 @@ function parsePdfAttachment(raw: unknown): { filename: string; content: string }
   return { filename, content };
 }
 
+/** Carriers stay off the To line so a reply does not include the other carriers. */
+export function blindCopyRecipients(
+  visibleTo: string,
+  hidden: string[]
+): { to: string; bcc: string[] } {
+  const to = visibleTo.trim().toLowerCase();
+  const seen = new Set<string>();
+  const bcc: string[] = [];
+  for (const raw of hidden) {
+    const email = String(raw || '').trim().toLowerCase();
+    if (!email || email === to || seen.has(email)) continue;
+    seen.add(email);
+    bcc.push(email);
+  }
+  return { to, bcc };
+}
+
 async function sendViaResend(params: {
   fromName: string;
   replyTo: string;
   to: string;
   cc?: string[];
+  bcc?: string[];
   subject: string;
   text?: string;
   html?: string;
@@ -259,13 +277,13 @@ async function sendViaResend(params: {
 
   // Include CC on `to` so Resend actually delivers to them. The standalone `cc`
   // field is unreliable on some Resend from-domains (notably onboarding@resend.dev).
-  const toRecipients = [params.to, ...(params.cc || [])].filter(
+  const toRecipients = [params.to, ...(params.bcc?.length ? [] : params.cc || [])].filter(
     (email, index, all) => looksLikeEmail(email) && all.indexOf(email) === index
   );
 
-  if (usingTestSender && (params.cc?.length || 0) > 0) {
+  if (usingTestSender && ((params.cc?.length || 0) > 0 || (params.bcc?.length || 0) > 0)) {
     console.warn(
-      '[email] Sending with Resend test sender; CC recipients were added to `to` for delivery. Set RESEND_FROM_EMAIL to a verified domain.'
+      '[email] Sending with Resend test sender. Set RESEND_FROM_EMAIL to a verified domain so CC and BCC stay hidden.'
     );
   }
 
@@ -278,6 +296,7 @@ async function sendViaResend(params: {
     body: JSON.stringify({
       from: fromHeader,
       to: toRecipients,
+      ...(params.bcc?.length ? { bcc: params.bcc } : {}),
       reply_to: [params.replyTo],
       subject: params.subject,
       text: params.text,
@@ -312,13 +331,16 @@ export async function sendTenantInvoiceEmail(params: {
   tenantId: string;
   to: string;
   cc?: string[] | string;
+  /** Hidden recipients. With blindCopy, every carrier is BCC and the nursery address is the visible To. */
+  bcc?: string[] | string;
+  blindCopy?: boolean;
   subject: string;
   text?: string;
   html?: string;
   fromNameOverride?: string;
   fromEmailOverride?: string;
   pdfAttachment?: { filename?: string; content?: string };
-}): Promise<{ messageId: string; fromEmail: string; fromName: string; cc: string[] }> {
+}): Promise<{ messageId: string; fromEmail: string; fromName: string; cc: string[]; bcc: string[] }> {
   const integration = await loadIntegration(params.tenantId);
   const identities = identitiesFromDoc(integration);
   if (!identities.length) {
@@ -355,14 +377,17 @@ export async function sendTenantInvoiceEmail(params: {
   if (!looksLikeEmail(to)) {
     throw Object.assign(new Error('Enter a valid To email address.'), { status: 400 });
   }
-  const cc = parseCcRecipients(params.cc, to);
+  const cc = params.blindCopy ? [] : parseCcRecipients(params.cc, to);
+  const hidden = params.blindCopy ? splitEmailList([to, params.bcc]) : [];
+  const blind = params.blindCopy ? blindCopyRecipients(replyTo.toLowerCase(), hidden) : null;
   const pdfAttachment = parsePdfAttachment(params.pdfAttachment);
 
   const messageId = await sendViaResend({
     fromName,
     replyTo,
-    to,
+    to: blind?.to || to,
     cc,
+    bcc: blind?.bcc,
     subject: params.subject,
     text: params.text,
     html: params.html,
@@ -373,7 +398,8 @@ export async function sendTenantInvoiceEmail(params: {
     messageId,
     fromEmail: replyTo,
     fromName,
-    cc
+    cc,
+    bcc: blind?.bcc || []
   };
 }
 

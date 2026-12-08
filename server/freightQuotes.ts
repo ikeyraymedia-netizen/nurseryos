@@ -402,6 +402,7 @@ function quotePage(input: {
         ? `<p class="err">${escapeHtml(input.error)}</p>`
         : '';
   const chosen = input.chosen;
+  const truckBooked = Boolean(chosen?.bookedAt);
   const booking = !chosen
     ? ''
     : chosen.bookedAt
@@ -418,6 +419,37 @@ function quotePage(input: {
         </div>
         <button type="submit">Truck is booked</button>
       </form></section>`;
+  const quoteForm = truckBooked
+    ? ''
+    : `<form class="card" method="post" action="/quote/${encodeURIComponent(input.token)}">
+      <label for="carrierName">Carrier</label>
+      <input id="carrierName" name="carrierName" required maxlength="80" placeholder="Cajun Freight" />
+      <label for="amount">Rate</label>
+      <input id="amount" name="amount" required inputmode="decimal" placeholder="1850" />
+      <div class="when">
+        <div>
+          <label>Pickup date</label>
+          <p class="locked">${escapeHtml(dateLabel || 'Load date not set')}</p>
+        </div>
+        <div>
+          <label for="pickupTime">Pickup time</label>
+          <input id="pickupTime" name="pickupTime" type="time" required />
+        </div>
+      </div>
+      <div class="when">
+        <div>
+          <label for="deliveryDate">Delivery date</label>
+          <input id="deliveryDate" name="deliveryDate" type="date" required />
+        </div>
+        <div>
+          <label for="deliveryTime">Delivery time</label>
+          <input id="deliveryTime" name="deliveryTime" type="time" required />
+        </div>
+      </div>
+      <label for="note">Note</label>
+      <textarea id="note" name="note" maxlength="240" rows="3"></textarea>
+      <button type="submit">Send quote</button>
+    </form>`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -447,7 +479,7 @@ function quotePage(input: {
   <main>
     <p class="kicker">${escapeHtml(input.nurseryName)}</p>
     <h1>Freight quote</h1>
-    <p class="meta">We need a truck for this load. Pickup is ${escapeHtml(dateLabel || 'the load date')}. Choose the pickup time, and the delivery day and time.</p>
+    ${truckBooked ? '' : `<p class="meta">We need a truck for this load. Pickup is ${escapeHtml(dateLabel || 'the load date')}. Choose the pickup time, and the delivery day and time.</p>`}
     <p class="meta">${escapeHtml(input.truckName)}${dateLabel ? `<br />Loading ${escapeHtml(dateLabel)}` : ''}</p>
     <p class="type"><span class="kicker">Truck type</span><br />${escapeHtml(input.truckType || 'Not set')}</p>
     <p class="type"><span class="kicker">Commodity</span><br />${escapeHtml(input.commodity)}</p>
@@ -466,35 +498,7 @@ function quotePage(input: {
       ${weightLabel ? `<p class="weight">${escapeHtml(weightLabel)}</p>` : ''}
     </section>
     ${booking}
-    <form class="card" method="post" action="/quote/${encodeURIComponent(input.token)}">
-      <label for="carrierName">Carrier</label>
-      <input id="carrierName" name="carrierName" required maxlength="80" placeholder="Cajun Freight" />
-      <label for="amount">Rate</label>
-      <input id="amount" name="amount" required inputmode="decimal" placeholder="1850" />
-      <div class="when">
-        <div>
-          <label>Pickup date</label>
-          <p class="locked">${escapeHtml(dateLabel || 'Load date not set')}</p>
-        </div>
-        <div>
-          <label for="pickupTime">Pickup time</label>
-          <input id="pickupTime" name="pickupTime" type="time" required />
-        </div>
-      </div>
-      <div class="when">
-        <div>
-          <label for="deliveryDate">Delivery date</label>
-          <input id="deliveryDate" name="deliveryDate" type="date" required />
-        </div>
-        <div>
-          <label for="deliveryTime">Delivery time</label>
-          <input id="deliveryTime" name="deliveryTime" type="time" required />
-        </div>
-      </div>
-      <label for="note">Note</label>
-      <textarea id="note" name="note" maxlength="240" rows="3"></textarea>
-      <button type="submit">Send quote</button>
-    </form>
+    ${quoteForm}
   </main>
 </body>
 </html>`;
@@ -920,6 +924,11 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
           chosen: asReplies(data.quotes).find((quote) => quote.id === String(data.chosenQuoteId || '')) || null,
           error
         });
+      const chosenQuote = asReplies(data.quotes).find((quote) => quote.id === String(data.chosenQuoteId || ''));
+      if (chosenQuote?.bookedAt) {
+        res.type('html').send(page());
+        return;
+      }
       if (!allowSubmit(token)) {
         res.status(429).type('html').send(page('Too many quotes on this link. Try again later.'));
         return;

@@ -39,6 +39,11 @@ export function sortOrdersByLoadSequence<T extends { id: string; truckId?: strin
     });
 }
 
+/** Delivery order: last loaded is the first drop. */
+export function deliveryOrderIds(orderIds: string[]): string[] {
+  return [...orderIds].reverse();
+}
+
 /** Delivery order: last loaded is first drop. */
 export function sortOrdersByDropSequence<T extends { id: string; truckId?: string }>(
   orders: T[],

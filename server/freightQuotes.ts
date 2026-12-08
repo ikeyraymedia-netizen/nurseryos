@@ -23,6 +23,7 @@ import {
   salesRepsForTruck,
   totalStopWeight
 } from '../src/lib/freightQuote';
+import { deliveryOrderIds } from '../src/lib/loadSequence';
 import { sendTenantInvoiceEmail } from './email';
 import { sendPushToUserIds } from './pushNotifications';
 import {
@@ -137,7 +138,8 @@ async function loadSnapshot(tenantId: string, truckId: string) {
   const tenant = tenantSnap.data() || {};
   const truck = truckSnap.data() || {};
   const loadingDate = String(truck.loadingDate || '');
-  const orderIds = Array.isArray(truck.orderIds) ? truck.orderIds.map(String) : [];
+  // Same drop order as the truck: last loaded is drop 1.
+  const orderIds = deliveryOrderIds(Array.isArray(truck.orderIds) ? truck.orderIds.map(String) : []);
   if (!loadingDate || orderIds.length === 0) {
     throw Object.assign(
       new Error('Add the delivery stops and a loading date before requesting quotes.'),

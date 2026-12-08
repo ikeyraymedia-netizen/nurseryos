@@ -37,6 +37,8 @@ import { AuditEvent, listAuditEventsInRange, listRecentAuditEvents } from '../li
 import { subscribeToVendorBills } from '../lib/purchasing';
 import { subscribeToWeights } from '../lib/db';
 import { AccountingReportsPanel } from './AccountingReportsPanel';
+import { deliveryOrderIds } from '../lib/loadSequence';
+import { cityState, dropDeliveryAddress } from '../lib/freightQuote';
 
 interface ReportsWorkspaceProps {
   orders: CustomerOrder[];
@@ -647,15 +649,48 @@ function localDateKey(raw?: string | null): string {
 }
 
 /** Full compact records for the report assistant's server-side query tools. */
+function truckDestinations(
+  truck: Truck,
+  orders: CustomerOrder[],
+  customers: Customer[]
+): { cities: string[]; stops: Array<{ customer: string; city: string }> } {
+  const orderById = new Map(orders.map((order) => [order.id, order]));
+  const customerById = new Map(customers.map((customer) => [customer.id, customer]));
+  const cities: string[] = [];
+  const seen = new Set<string>();
+  const stops: Array<{ customer: string; city: string }> = [];
+  for (const id of deliveryOrderIds(truck.orderIds || [])) {
+    const order = orderById.get(id);
+    if (!order) continue;
+    const customer =
+      (order.customerId && customerById.get(order.customerId)) ||
+      customers.find(
+        (row) => row.name.trim().toLowerCase() === order.customerName.trim().toLowerCase()
+      );
+    const address = dropDeliveryAddress(
+      truck.bolDraft?.receiverAddresses?.[id],
+      customer?.shippingAddress || customer?.receiverAddress
+    );
+    const city = cityState(address);
+    stops.push({ customer: order.customerName, city });
+    const key = city.toLowerCase();
+    if (!city || seen.has(key)) continue;
+    seen.add(key);
+    cities.push(city);
+  }
+  return { cities, stops };
+}
+
 function buildReportLedger(params: {
   orders: CustomerOrder[];
   trucks: Truck[];
+  customers: Customer[];
   inventory: InventoryPlant[];
   documents: CustomerDocument[];
   vendorBills: VendorBill[] | null;
   containerWeights: ContainerWeight[];
 }) {
-  const { orders, trucks, inventory, documents, vendorBills, containerWeights } = params;
+  const { orders, trucks, customers, inventory, documents, vendorBills, containerWeights } = params;
   const truckById = new Map(trucks.map((t) => [t.id, t]));
   const ownerByOrderId = new Map<string, string>();
   const orderCostByLine = new Map<string, number | undefined>();
@@ -738,15 +773,21 @@ function buildReportLedger(params: {
       plantedDate: p.plantedDate || null,
       source: p.sourceName || null
     })),
-    trucks: trucks.map((t) => ({
-      name: t.name,
-      status: t.status,
-      loadingDate: t.loadingDate ? localDateKey(t.loadingDate) : null,
-      carrier: t.carrier || null,
-      rep: t.owner || null,
-      directShip: Boolean(t.directShip),
-      orderNumbers: (t.orderIds || []).map((id) => orderNumberById.get(id) || id)
-    })),
+    trucks: trucks.map((t) => {
+      const destinations = truckDestinations(t, orders, customers);
+      return {
+        name: t.name,
+        status: t.status,
+        loadingDate: t.loadingDate ? localDateKey(t.loadingDate) : null,
+        truckType: t.truckType || null,
+        carrier: t.carrier || null,
+        rep: t.owner || null,
+        directShip: Boolean(t.directShip),
+        orderNumbers: (t.orderIds || []).map((id) => orderNumberById.get(id) || id),
+        cities: destinations.cities,
+        stops: destinations.stops
+      };
+    }),
     vendorBills: vendorBills
       ? vendorBills.map((b) => ({
           vendor: b.vendorName,
@@ -978,6 +1019,7 @@ export function ReportsWorkspace({
       const ledger = buildReportLedger({
         orders,
         trucks,
+        customers,
         inventory,
         documents: liveDocuments,
         vendorBills: permissions.canViewPurchasingDesk ? vendorBills : null,

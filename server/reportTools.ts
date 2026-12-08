@@ -84,14 +84,37 @@ interface LedgerVendorBill {
   lines: Array<{ item: string; size: string; qty: number; unitCost: number; category?: string | null }>;
 }
 
+interface LedgerTruckStop {
+  customer: string;
+  city: string;
+}
+
 interface LedgerTruck {
   name: string;
   status: string;
   loadingDate?: string | null;
   carrier?: string | null;
   rep?: string | null;
+  /** Saved trailer name, such as "26' Box" or "53' Semi". */
+  truckType?: string | null;
   directShip?: boolean;
   orderNumbers: string[];
+  /** Ship-to cities in drop order. The first city is the first stop off the truck. */
+  cities?: string[];
+  stops?: LedgerTruckStop[];
+}
+
+/** Box is any type whose name contains "box". A semi is a 53' trailer or any type whose name contains "semi". */
+export function truckEquipment(
+  truckType: string | null | undefined
+): 'semi' | 'box' | 'other' | 'untyped' {
+  const name = String(truckType || '').trim();
+  if (!name) return 'untyped';
+  const lower = name.toLowerCase();
+  if (lower === 'direct ship') return 'other';
+  if (lower.includes('box')) return 'box';
+  if (lower.includes('semi') || lower.startsWith('53')) return 'semi';
+  return 'other';
 }
 
 const DEFAULT_LIMIT = 25;
@@ -662,28 +685,74 @@ function queryVendorBills(ledger: ReportLedger, args: Record<string, any>) {
   };
 }
 
+function truckCities(truck: LedgerTruck): string[] {
+  const listed = (truck.cities || []).map((city) => String(city || '').trim()).filter(Boolean);
+  if (listed.length > 0) return listed;
+  const seen = new Set<string>();
+  const fromStops: string[] = [];
+  for (const stop of truck.stops || []) {
+    const city = String(stop.city || '').trim();
+    const key = city.toLowerCase();
+    if (!city || seen.has(key)) continue;
+    seen.add(key);
+    fromStops.push(city);
+  }
+  return fromStops;
+}
+
 function queryTrucks(ledger: ReportLedger, args: Record<string, any>) {
   const orders = ledger.orders || [];
+  const equipmentFilter = String(args.equipment || '');
   const trucks = (ledger.trucks || [])
-    .filter(
-      (t) =>
+    .filter((t) => {
+      const equipment = truckEquipment(t.truckType);
+      const cities = truckCities(t).join(' ');
+      return (
         inRange(t.loadingDate || '', args.loadingFrom, args.loadingTo) &&
         (!args.status || t.status === args.status) &&
-        textMatches(t.name, args.name)
-    )
+        textMatches(t.name, args.name) &&
+        textMatches(t.truckType || '', args.truckType) &&
+        textMatches(cities, args.city) &&
+        (!equipmentFilter || equipment === equipmentFilter)
+      );
+    })
     .map((truck) => ({
       ...truck,
+      truckType: truck.truckType || null,
+      equipment: truckEquipment(truck.truckType),
+      cities: truckCities(truck),
       ...poundsForOrders(ordersOnTruck(truck, orders))
     }))
     .sort((a, b) => b.loadedLbs - a.loadedLbs || a.name.localeCompare(b.name));
+  const citySeen = new Set<string>();
+  const cities: string[] = [];
   const totals = trucks.reduce(
     (sum, truck) => {
       sum.loadedLbs += truck.loadedLbs;
       sum.orderLbs += truck.orderLbs;
       sum.unweightedLoadedQty += truck.unweightedLoadedQty;
+      if (truck.equipment === 'semi') sum.semiCount += 1;
+      else if (truck.equipment === 'box') sum.boxCount += 1;
+      else if (truck.equipment === 'untyped') sum.untypedCount += 1;
+      else sum.otherCount += 1;
+      for (const city of truck.cities) {
+        const key = city.toLowerCase();
+        if (citySeen.has(key)) continue;
+        citySeen.add(key);
+        cities.push(city);
+      }
       return sum;
     },
-    { truckCount: trucks.length, loadedLbs: 0, orderLbs: 0, unweightedLoadedQty: 0 }
+    {
+      truckCount: trucks.length,
+      semiCount: 0,
+      boxCount: 0,
+      otherCount: 0,
+      untypedCount: 0,
+      loadedLbs: 0,
+      orderLbs: 0,
+      unweightedLoadedQty: 0
+    }
   );
   totals.loadedLbs = round2(totals.loadedLbs);
   totals.orderLbs = round2(totals.orderLbs);
@@ -692,26 +761,40 @@ function queryTrucks(ledger: ReportLedger, args: Record<string, any>) {
     string,
     { key: string; truckCount: number; loadedLbs: number; orderLbs: number; unweightedLoadedQty: number }
   >();
-  if (groupBy === 'day' || groupBy === 'truck' || groupBy === 'status') {
+  const addGroup = (key: string, truck: (typeof trucks)[number]) => {
+    const row = grouped.get(key) || {
+      key,
+      truckCount: 0,
+      loadedLbs: 0,
+      orderLbs: 0,
+      unweightedLoadedQty: 0
+    };
+    row.truckCount += 1;
+    row.loadedLbs += truck.loadedLbs;
+    row.orderLbs += truck.orderLbs;
+    row.unweightedLoadedQty += truck.unweightedLoadedQty;
+    grouped.set(key, row);
+  };
+  if (groupBy === 'day' || groupBy === 'week' || groupBy === 'truck' || groupBy === 'status' || groupBy === 'type' || groupBy === 'equipment') {
     for (const truck of trucks) {
       const key =
         groupBy === 'day'
           ? truck.loadingDate || 'No loading date'
-          : groupBy === 'status'
-            ? truck.status
-            : truck.name;
-      const row = grouped.get(key) || {
-        key,
-        truckCount: 0,
-        loadedLbs: 0,
-        orderLbs: 0,
-        unweightedLoadedQty: 0
-      };
-      row.truckCount += 1;
-      row.loadedLbs += truck.loadedLbs;
-      row.orderLbs += truck.orderLbs;
-      row.unweightedLoadedQty += truck.unweightedLoadedQty;
-      grouped.set(key, row);
+          : groupBy === 'week'
+            ? weekKey(truck.loadingDate || '')
+            : groupBy === 'status'
+              ? truck.status
+              : groupBy === 'type'
+                ? truck.truckType || 'No truck type'
+                : groupBy === 'equipment'
+                  ? truck.equipment
+                  : truck.name;
+      addGroup(key, truck);
+    }
+  } else if (groupBy === 'city') {
+    for (const truck of trucks) {
+      const destinations = truck.cities.length > 0 ? truck.cities : ['City not on file'];
+      for (const city of destinations) addGroup(city, truck);
     }
   }
   const limit = limitOf(args);
@@ -724,7 +807,7 @@ function queryTrucks(ledger: ReportLedger, args: Record<string, any>) {
     .sort((a, b) => b.loadedLbs - a.loadedLbs || a.key.localeCompare(b.key));
   return {
     count: trucks.length,
-    totals,
+    totals: { ...totals, cities: cities.slice(0, 80), citiesTruncated: cities.length > 80 },
     rows: groupBy === 'none' ? [] : rows.slice(0, limit),
     rowsTruncated: rows.length > limit,
     trucks: trucks.slice(0, limit),
@@ -863,15 +946,18 @@ export const REPORT_TOOL_DECLARATIONS = [
   {
     name: 'query_trucks',
     description:
-      'Trucks and pounds loaded on them. loadedLbs is loaded quantity times each size\'s container weight, already summed. For "how many pounds were loaded across all trucks that day", set loadingFrom and loadingTo to that day and use totals.loadedLbs (every matching truck, not just the page). orderLbs is the full order weight. groupBy "truck" or "day" for a breakdown. unweightedLoadedQty is loaded plants whose size has no weight on file and is excluded from loadedLbs.',
+      'Trucks, trailer type, destination cities, and pounds loaded. loadedLbs is loaded quantity times each size\'s container weight, already summed. For "how many pounds were loaded across all trucks that day", set loadingFrom and loadingTo to that day and use totals.loadedLbs (every matching truck, not just the page). For how many semis and box trucks ran, and which cities they went to, set loadingFrom and loadingTo and read totals.semiCount, totals.boxCount, and totals.cities. Each truck lists cities and stops in drop order. A box truck is a type whose name contains "box". A semi is a 53\' trailer or a type whose name contains "semi" (53\' Semi, 53\' Refer, Semi Flatbed). Goosenecks, hotshots, and direct ships are other, not semis or box trucks. untypedCount is trucks with no type saved. orderLbs is the full order weight. groupBy "week", "type", "equipment", "city", "truck", or "day" for a breakdown. A city row can include the same truck as another city when that truck has more than one drop, so do not add city rows together. unweightedLoadedQty is loaded plants whose size has no weight on file and is excluded from loadedLbs.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         name: STR,
+        truckType: { type: Type.STRING, description: 'Trailer name words, such as "box" or "53 semi".' },
+        equipment: { type: Type.STRING, enum: ['semi', 'box', 'other', 'untyped'] },
+        city: { type: Type.STRING, description: 'Destination city words, such as "jasper" or "milton ga".' },
         status: { type: Type.STRING, enum: ['pending', 'loading', 'completed'] },
-        loadingFrom: DATE('Loading date on/after YYYY-MM-DD. For one day, set this and loadingTo to that date.'),
+        loadingFrom: DATE('Loading date on/after YYYY-MM-DD. For one day, set this and loadingTo to that date. For a week, set the Sunday and Saturday.'),
         loadingTo: DATE('Loading date on/before YYYY-MM-DD.'),
-        groupBy: { type: Type.STRING, enum: ['none', 'truck', 'day', 'status'] },
+        groupBy: { type: Type.STRING, enum: ['none', 'truck', 'day', 'week', 'status', 'type', 'equipment', 'city'] },
         limit: LIMIT
       }
     }
@@ -997,7 +1083,7 @@ export function reportScopeNote(access: ReportAccess): string {
   if (access.invoices && access.pricing) return '';
   const allowed = [
     access.trucks
-      ? 'trucks (status, loading date, which orders are on them, and pounds loaded)'
+      ? 'trucks (status, loading date, trailer type, destination cities, which orders are on them, and pounds loaded)'
       : '',
     access.orders
       ? 'plant orders (quantities, pulled, loaded, pounds, status, truck, plant, and size)'
@@ -1051,6 +1137,7 @@ Definitions:
 - "Sales"/"revenue" in dollars means invoice totals (documentTotal) unless the question is about specific plants, in which case use merchandiseRevenue (qty × price). Say which one you used when it matters.
 - Profit uses saved line costs; mention when cost is missing on many lines.
 - Pounds loaded means plants already marked loaded, times the nursery's container weight for that size. It is not the full order weight (that is orderLbs) and not a plant count. For one day across every truck, call query_trucks with loadingFrom and loadingTo both set to that day and answer with totals.loadedLbs. Use groupBy "truck" when they want each truck. If unweightedLoadedQty is above zero, say that many loaded plants have no container weight and are not in the pound total. Never multiply quantity by a guessed weight.
+- For how many semis and box trucks, and which cities they went to, call query_trucks with loadingFrom and loadingTo covering that week. Answer with totals.semiCount and totals.boxCount. A box truck is a trailer whose name contains "box", such as 26' Box. A semi is a 53' trailer or any type whose name contains "semi", such as 53' Semi, 53' Refer, and Semi Flatbed. Goosenecks, hotshots, bumper pulls, and direct ships are not either one; mention totals.otherCount only when it helps. If untypedCount is above zero, say that many trucks have no trailer type saved and are not in the semi or box count. totals.cities is every destination city. Each truck's cities and stops are in drop order, first city first off the truck, with the customer on that stop. A stop with a blank city means that customer's ship-to or bill of lading has no city. Use groupBy "week" when they want each week. Do not count trucks by reading the truck list, and do not add city rows together.
 
 How to answer:
 - Lead with the direct answer in the first line (the number, name, or list asked for). Then add only the supporting detail that helps — a short breakdown, the period and filters used, and anything notable.

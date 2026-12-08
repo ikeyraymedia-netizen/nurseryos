@@ -419,7 +419,7 @@ function quotePage(input: {
   const booking = !chosen
     ? ''
     : chosen.bookedAt
-      ? `<section class="card" id="book"><p class="kicker">Truck booked</p><p>We need this truck, and ${escapeHtml(chosen.carrierName)} marked it booked. Pickup at ${escapeHtml(formatQuoteTime(chosen.pickupTime))}. ETA ${escapeHtml(formatQuoteDay(chosen.etaDate))} at ${escapeHtml(formatQuoteTime(chosen.etaTime))}.</p></section>`
+      ? `<section class="card" id="book"><p class="kicker">Truck booked</p><p>We need this truck, and ${escapeHtml(chosen.carrierName)} marked it booked. Pickup ETA ${escapeHtml(formatQuoteDay(chosen.pickupDate))} at ${escapeHtml(formatQuoteTime(chosen.pickupTime))}.</p></section>`
       : `<section class="card" id="book"><p class="kicker">We need this truck</p><p>We accepted the rate from ${escapeHtml(chosen.carrierName)}. Confirm the truck is booked, enter the pickup time, and enter the ETA.</p>
       <form method="post" action="/quote/${encodeURIComponent(input.token)}/book">
         <label>Pickup date</label>
@@ -875,7 +875,7 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
       const existing = await findRequest(tenantId, truckId);
       const data = existing?.data() || {};
       const chosen = asReplies(data.quotes).find((quote) => quote.id === String(data.chosenQuoteId || ''));
-      if (!chosen?.bookedAt || !isQuoteDate(chosen.etaDate) || !isQuoteTime(chosen.etaTime)) {
+      if (!chosen?.bookedAt || !isQuoteTime(chosen.pickupTime)) {
         res.json({ eta: null });
         return;
       }

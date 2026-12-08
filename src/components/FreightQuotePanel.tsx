@@ -48,12 +48,17 @@ function equipmentLabel(truckType: string): string {
   return type;
 }
 
+function pickupEtaLabel(date: string, time: string): string {
+  const day = date ? formatQuoteDay(date) : '';
+  const clock = time ? formatQuoteTime(time) : '';
+  return [day, clock].filter(Boolean).join(' at ');
+}
+
 function TruckEtaBox({ tenantId, truckId }: { tenantId: string; truckId: string }) {
   const [eta, setEta] = useState<{
     carrierName: string;
+    pickupDate: string;
     pickupTime: string;
-    etaDate: string;
-    etaTime: string;
   } | null>(null);
 
   useEffect(() => {
@@ -81,8 +86,7 @@ function TruckEtaBox({ tenantId, truckId }: { tenantId: string; truckId: string 
     <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3">
       <p className="text-[10px] font-bold uppercase tracking-wide text-emerald-800">Truck booked</p>
       <p className="mt-1 text-sm font-semibold text-emerald-950">
-        {eta.carrierName} · ETA {formatQuoteDay(eta.etaDate)} at {formatQuoteTime(eta.etaTime)}
-        {eta.pickupTime ? ` · Pickup ${formatQuoteTime(eta.pickupTime)}` : ''}
+        {eta.carrierName} · Pickup ETA {pickupEtaLabel(eta.pickupDate, eta.pickupTime)}
       </p>
     </div>
   );
@@ -401,7 +405,7 @@ export const FreightQuotePanel: React.FC<{
 
   const chosen = request?.quotes.find((quote) => quote.id === request.chosenQuoteId);
   const summary = chosen?.bookedAt
-    ? `Booked · ETA ${formatQuoteDay(chosen.etaDate)} ${formatQuoteTime(chosen.etaTime)}`
+    ? `Booked · Pickup ETA ${pickupEtaLabel(chosen.pickupDate, chosen.pickupTime)}`
     : chosen
       ? `Using ${chosen.carrierName} · ${money(chosen.amount)}`
       : request?.quotes.length
@@ -464,7 +468,7 @@ export const FreightQuotePanel: React.FC<{
           )}
           {request?.emailedTo?.length ? ` Emailed ${request.emailedTo.join(', ')}.` : ''}
           {chosen.bookedAt
-            ? ` Booked. Pickup ${formatQuoteTime(chosen.pickupTime)}. ETA ${formatQuoteDay(chosen.etaDate)} at ${formatQuoteTime(chosen.etaTime)}.`
+            ? ` Booked. Pickup ETA ${pickupEtaLabel(chosen.pickupDate, chosen.pickupTime)}.`
             : ' They open the link to mark the truck booked and enter the pickup time.'}
         </p>
       )}
@@ -570,11 +574,12 @@ export const FreightQuotePanel: React.FC<{
                       </p>
                     )}
                     <p className="text-xs text-gray-500">
-                      {quote.pickupDate
-                        ? `Pickup ${formatQuoteDay(quote.pickupDate)} ${formatQuoteTime(quote.pickupTime)} · Delivery ${formatQuoteDay(quote.deliveryDate)} ${formatQuoteTime(quote.deliveryTime)}`
-                        : quote.pickupWindow}
+                      {quote.bookedAt
+                        ? `Booked · Pickup ETA ${pickupEtaLabel(quote.pickupDate, quote.pickupTime)}`
+                        : quote.pickupDate
+                          ? `Pickup ${formatQuoteDay(quote.pickupDate)} ${formatQuoteTime(quote.pickupTime)} · Delivery ${formatQuoteDay(quote.deliveryDate)} ${formatQuoteTime(quote.deliveryTime)}`
+                          : quote.pickupWindow}
                       {quote.note ? ` · ${quote.note}` : ''}
-                      {quote.bookedAt ? ` · Booked, ETA ${formatQuoteDay(quote.etaDate)} ${formatQuoteTime(quote.etaTime)}` : ''}
                     </p>
                   </div>
                   {quote.id === request.chosenQuoteId ? (

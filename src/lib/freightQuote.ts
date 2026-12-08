@@ -292,13 +292,11 @@ export function freightRepNotice(input: {
   const title =
     input.kind === 'booked' ? `Truck booked · ${truck}` : `Quote received · ${truck}`;
   const pickup = when(input.pickupDate, input.pickupTime);
-  const eta = when(input.etaDate, input.etaTime);
   const body =
     input.kind === 'booked'
       ? [
           `${carrier} booked ${truck} for ${rate}.`,
-          pickup ? `Pickup ${pickup}.` : '',
-          eta ? `ETA ${eta}.` : ''
+          pickup ? `Pickup ETA ${pickup}.` : ''
         ]
           .filter(Boolean)
           .join(' ')

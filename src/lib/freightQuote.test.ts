@@ -184,8 +184,8 @@ test('a quote or booking alerts the truck sales rep, and the nursery managers wh
     etaTime: '14:00'
   });
   assert.equal(booked.subject, 'Truck booked · Green Trade / Creech');
-  assert.match(booked.body, /Pickup Tue, Dec 8 at 7:00 AM/);
-  assert.match(booked.body, /ETA Wed, Dec 9 at 2:00 PM/);
+  assert.match(booked.body, /Pickup ETA Tue, Dec 8 at 7:00 AM/);
+  assert.doesNotMatch(booked.body, /2:00 PM/);
 });
 
 test('a carrier quote keeps a real email and a 10-digit cell number', () => {

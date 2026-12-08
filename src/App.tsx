@@ -425,6 +425,7 @@ function NurseryApp({
   const [activeTab, setActiveTabState] = useState<WorkspaceTab>(
     () => restoredTabRef.current || defaultWorkspaceTab(permissions)
   );
+  const [openPaymentsRequest, setOpenPaymentsRequest] = useState(0);
   const selectedOrderIdRef = useRef(selectedOrderId);
   const selectedTruckIdRef = useRef(selectedTruckId);
   const activeTabRef = useRef(activeTab);
@@ -1457,6 +1458,7 @@ function NurseryApp({
               tenantId={tenant.id}
               containerWeights={containerWeights}
               initialSelectedCustomerId={focusCustomerId}
+              openPaymentsRequest={openPaymentsRequest}
               onOpenOrder={(orderId) => {
                 setSelectedOrderId(orderId);
                 setSelectedTruckId(null);
@@ -1660,6 +1662,19 @@ function NurseryApp({
           onMemberUpdated={setMemberState}
           onTenantUpdated={onRefreshTenant}
           canManageStripe={permissions.canManageStripe}
+          onOpenPayments={
+            permissions.canManageStripe
+              ? () => {
+                  if (!leaveTruckBuilderIfNeeded()) return;
+                  setShowTeamManager(false);
+                  setSelectedTruckId(null);
+                  setSelectedOrderId(null);
+                  setIsEditingTruck(false);
+                  setActiveTab('customers');
+                  setOpenPaymentsRequest((n) => n + 1);
+                }
+              : undefined
+          }
           onOpenWeights={
             permissions.canEditWeights
               ? () => {

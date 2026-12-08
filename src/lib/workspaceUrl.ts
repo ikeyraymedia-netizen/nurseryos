@@ -105,6 +105,19 @@ export function bootstrapWorkspaceUrl() {
   const urlTruck = url.searchParams.get('truck');
   const stored = readStoredWorkspaceUrl();
 
+  if (urlTab === 'stripe') {
+    url.searchParams.set('tab', 'customers');
+    url.searchParams.set('view', 'payments');
+    writeStoredWorkspaceUrl({
+      tab: 'customers',
+      order: urlOrder || stored?.order || null,
+      truck: urlTruck || stored?.truck || null
+    });
+    const next = url.pathname + url.search + url.hash;
+    window.history.replaceState({}, '', next);
+    return;
+  }
+
   if (isWorkspaceTab(urlTab)) {
     writeStoredWorkspaceUrl({
       tab: urlTab,

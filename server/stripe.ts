@@ -364,6 +364,98 @@ async function readBearerUid(req: Request): Promise<string> {
   return decoded.uid;
 }
 
+function stripeErrorText(err: unknown): string {
+  const e = err as { code?: string; param?: string; message?: string };
+  return [e.code, e.param, e.message].filter(Boolean).join(' ');
+}
+
+/** Components an account holder needs. Newer ones drop off if this API version rejects them. */
+function dashboardComponents(
+  disableUserAuth: boolean,
+  includeNewer: boolean
+): Stripe.AccountSessionCreateParams.Components {
+  const accountFeatures: {
+    disable_stripe_user_authentication?: boolean;
+    external_account_collection: boolean;
+  } = {
+    external_account_collection: true
+  };
+  if (disableUserAuth) accountFeatures.disable_stripe_user_authentication = true;
+  const payoutFeatures = {
+    ...accountFeatures,
+    edit_payout_schedule: true,
+    standard_payouts: true
+  };
+  const components: Stripe.AccountSessionCreateParams.Components = {
+    notification_banner: { enabled: true, features: accountFeatures },
+    account_onboarding: { enabled: true, features: accountFeatures },
+    account_management: { enabled: true, features: accountFeatures },
+    payments: {
+      enabled: true,
+      features: {
+        refund_management: true,
+        dispute_management: true,
+        capture_payments: true
+      }
+    },
+    payouts: { enabled: true, features: payoutFeatures },
+    payouts_list: { enabled: true },
+    balances: { enabled: true, features: payoutFeatures },
+    documents: { enabled: true }
+  };
+  if (includeNewer) {
+    const extra = components as Stripe.AccountSessionCreateParams.Components & {
+      disputes_list?: {
+        enabled: boolean;
+        features?: { dispute_management?: boolean; refund_management?: boolean };
+      };
+      payment_method_settings?: {
+        enabled: boolean;
+        features?: { disable_stripe_user_authentication?: boolean };
+      };
+    };
+    extra.disputes_list = {
+      enabled: true,
+      features: { dispute_management: true, refund_management: true }
+    };
+    extra.payment_method_settings = {
+      enabled: true,
+      features: disableUserAuth ? { disable_stripe_user_authentication: true } : {}
+    };
+  }
+  return components;
+}
+
+async function createDashboardAccountSession(
+  stripe: Stripe,
+  accountId: string,
+  accountKind: StripeIntegration['accountKind']
+) {
+  const platformAuth = accountKind !== 'express';
+  const tries = [
+    dashboardComponents(platformAuth, true),
+    dashboardComponents(platformAuth, false),
+    dashboardComponents(false, false)
+  ];
+  let lastErr: unknown;
+  for (const components of tries) {
+    try {
+      return await stripe.accountSessions.create({ account: accountId, components });
+    } catch (err) {
+      lastErr = err;
+      const text = stripeErrorText(err);
+      if (
+        !/unknown parameter|parameter_unknown|disable_stripe_user_authentication|requirement_collection/i.test(
+          text
+        )
+      ) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
+}
+
 async function assertStripeOwner(tenantId: string, uid: string) {
   const roles = await getMemberRoles(tenantId, uid);
   if (!hasAnyRole(roles, ['owner'])) {
@@ -1757,6 +1849,57 @@ export function registerStripeRoutes(app: Express) {
         platformKeyHint,
         configured: isStripeConfigured() && isFirebaseAdminConfigured(),
         testMode: isStripeConfigured() && requireStripeSecret().startsWith('sk_test_')
+      });
+    })
+  );
+
+  /**
+   * Short-lived session for Stripe’s embedded dashboard (payments, refunds,
+   * disputes, payouts, balance, account, documents). Owner only.
+   */
+  app.post('/api/stripe/account-session', (req, res) =>
+    withAuth(req, res, async (uid) => {
+      const tenantId = String(req.body?.tenantId || '');
+      if (!tenantId) {
+        res.status(400).json({ error: 'tenantId is required.' });
+        return;
+      }
+      await assertStripeOwner(tenantId, uid);
+      const publishableKey = process.env.STRIPE_PUBLISHABLE_KEY?.trim() || '';
+      if (!publishableKey) {
+        throw Object.assign(
+          new Error('Stripe publishable key is not configured on the server.'),
+          { status: 503 }
+        );
+      }
+      const integration = await loadIntegration(tenantId);
+      if (!integration?.accountId) {
+        res.status(400).json({ error: 'Stripe is not connected for this nursery.' });
+        return;
+      }
+
+      const stripe = getStripe();
+      const session = await createDashboardAccountSession(
+        stripe,
+        integration.accountId,
+        integration.accountKind
+      );
+      if (!session.client_secret) {
+        throw Object.assign(new Error('Stripe did not return a dashboard session.'), {
+          status: 502
+        });
+      }
+      const enabled = session.components as unknown as Record<
+        string,
+        { enabled?: boolean } | undefined
+      >;
+      res.json({
+        clientSecret: session.client_secret,
+        publishableKey,
+        sections: {
+          disputes: Boolean(enabled.disputes_list?.enabled),
+          methods: Boolean(enabled.payment_method_settings?.enabled)
+        }
       });
     })
   );

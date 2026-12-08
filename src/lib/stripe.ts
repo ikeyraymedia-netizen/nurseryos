@@ -140,6 +140,42 @@ export async function sandboxOnboardTreasury(tenantId: string): Promise<{
   };
 }
 
+export interface StripeDashboardSession {
+  clientSecret: string;
+  publishableKey: string;
+  sections: { disputes: boolean; methods: boolean };
+}
+
+/** One-time secret for the embedded Stripe dashboard. Connect.js asks for a fresh one when it expires. */
+export async function createStripeDashboardSession(
+  tenantId: string
+): Promise<StripeDashboardSession> {
+  const res = await fetch('/api/stripe/account-session', {
+    method: 'POST',
+    headers: await authHeaders(),
+    body: JSON.stringify({ tenantId })
+  });
+  if (!res.ok) throw new Error(await readApiError(res));
+  const data = (await res.json()) as {
+    clientSecret?: string;
+    publishableKey?: string;
+    sections?: { disputes?: boolean; methods?: boolean };
+  };
+  const clientSecret = String(data.clientSecret || '');
+  const publishableKey = String(data.publishableKey || '');
+  if (!clientSecret || !publishableKey) {
+    throw new Error('Stripe did not return a dashboard session.');
+  }
+  return {
+    clientSecret,
+    publishableKey,
+    sections: {
+      disputes: Boolean(data.sections?.disputes),
+      methods: Boolean(data.sections?.methods)
+    }
+  };
+}
+
 export async function disconnectStripe(tenantId: string): Promise<void> {
   const res = await fetch('/api/stripe/disconnect', {
     method: 'POST',

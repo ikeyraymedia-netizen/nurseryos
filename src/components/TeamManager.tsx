@@ -64,6 +64,8 @@ interface TeamManagerProps {
   onTenantUpdated?: () => Promise<void>;
   /** Stripe Connect, pay links, and Stripe bill pay stay on the owner account. */
   canManageStripe?: boolean;
+  /** Opens the embedded Stripe dashboard for this nursery. */
+  onOpenPayments?: () => void;
 }
 
 const ASSIGNABLE = getAssignableRoles();
@@ -77,7 +79,8 @@ export function TeamManager({
   onMemberUpdated,
   onOpenWeights,
   onTenantUpdated,
-  canManageStripe = false
+  canManageStripe = false,
+  onOpenPayments
 }: TeamManagerProps) {
   const t = useT();
   const { roleLabel } = useRoleLabel();
@@ -1079,6 +1082,15 @@ export function TeamManager({
                     </p>
                   )}
                   <div className="flex flex-wrap gap-2">
+                    {onOpenPayments && (
+                      <button
+                        type="button"
+                        onClick={onOpenPayments}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-violet-700 text-white text-xs font-bold"
+                      >
+                        {t('stripeDash.open')}
+                      </button>
+                    )}
                     {!stripeStatus.chargesEnabled && (
                       <button
                         type="button"

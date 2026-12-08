@@ -425,6 +425,8 @@ const extra = {
     invoicesSubtitle: 'Facturas y presupuestos de todos los clientes',
     customers: 'Clientes',
     invoices: 'Facturas',
+    payments: 'Pagos',
+    paymentsSubtitle: 'Pagos con tarjeta y banco, reembolsos, depósitos y solicitudes de Stripe.',
     addCustomer: 'Agregar cliente',
     today: 'Hoy',
     thisWeek: 'Esta semana',
@@ -2471,6 +2473,25 @@ const extra = {
     tryAgain: 'Reintentar',
     connectReaderHint: 'Conecte un lector de tarjetas para cobrar.',
     retailBadge: 'Venta'
+  },
+  stripeDash: {
+    title: 'Pagos',
+    intro:
+      'Esta es la cuenta de Stripe del vivero. Abra un pago para ver su estado o reembolsarlo. Las alertas de arriba son donde Stripe pide lo que aún necesita, incluidos documentos. En Disputas se envía la evidencia. Saldo y depósitos muestran lo disponible y lo que se envió al banco. Cuenta es el banco y los datos del negocio.',
+    notConfigured:
+      'Esta computadora no tiene las claves de Stripe, así que la lista de pagos no puede abrirse aquí. En nurseryos.app, Clientes → Pagos abre la cuenta de Stripe del vivero.',
+    notConnected: 'Este vivero aún no está conectado a Stripe. Conéctelo en Configuración.',
+    loadFailed: 'No se pudo abrir el panel de Stripe.',
+    loading: 'Abriendo Stripe…',
+    open: 'Abrir pagos',
+    payments: 'Pagos',
+    disputes: 'Disputas',
+    balance: 'Saldo',
+    payouts: 'Depósitos',
+    account: 'Cuenta',
+    methods: 'Métodos de pago',
+    documents: 'Documentos',
+    finishSetup: 'Stripe todavía necesita algunos datos antes de poder depositar.'
   }
 } as const;
 

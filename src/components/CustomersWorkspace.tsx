@@ -13,7 +13,8 @@ import {
   ClipboardList,
   Download,
   Mail,
-  GitMerge
+  GitMerge,
+  CreditCard
 } from 'lucide-react';
 import {
   Customer,
@@ -68,10 +69,11 @@ import { deliverPdfBlob } from '../lib/downloadPdf';
 import { formatPaymentRecord, MarkPaidModal } from './MarkPaidModal';
 import { PdfShareSheet } from './PdfShareSheet';
 import { MergeCustomersModal } from './MergeCustomersModal';
+import { StripeDashboard } from './StripeDashboard';
 
 type InvoicePeriod = 'day' | 'week' | 'month' | 'quarter' | 'year' | 'all';
 type InvoiceBalanceFilter = 'all' | 'outstanding' | 'overdue';
-type CustomersView = 'customers' | 'invoices';
+type CustomersView = 'customers' | 'invoices' | 'payments';
 type CustomerDocFilter = 'all' | CustomerDocumentType;
 
 function startOfInvoicePeriod(period: InvoicePeriod, now = new Date()): Date | null {
@@ -138,6 +140,8 @@ interface CustomersWorkspaceProps {
   tenantId?: string;
   containerWeights?: ContainerWeight[];
   initialSelectedCustomerId?: string | null;
+  /** Bumps when Settings asks to open the Stripe payments screen. */
+  openPaymentsRequest?: number;
   onOpenOrder?: (orderId: string) => void;
   onOpenDocument?: (
     orderId: string | null,
@@ -157,7 +161,8 @@ export function CustomersWorkspace({
   containerWeights = [],
   onOpenOrder,
   onOpenDocument,
-  initialSelectedCustomerId
+  initialSelectedCustomerId,
+  openPaymentsRequest = 0
 }: CustomersWorkspaceProps) {
   const t = useT();
   const NET_TERM_OPTIONS = ['NET 10', 'NET 15', 'NET 30', 'NET 45', 'NET 60', 'NET 90'] as const;
@@ -168,7 +173,12 @@ export function CustomersWorkspace({
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [showMergeModal, setShowMergeModal] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
-  const [workspaceView, setWorkspaceView] = useState<CustomersView>('customers');
+  const [workspaceView, setWorkspaceView] = useState<CustomersView>(() => {
+    if (!permissions.canManageStripe || typeof window === 'undefined') return 'customers';
+    return new URLSearchParams(window.location.search).get('view') === 'payments'
+      ? 'payments'
+      : 'customers';
+  });
   const [invoicePeriod, setInvoicePeriod] = useState<InvoicePeriod>('month');
   const [invoiceCustomerId, setInvoiceCustomerId] = useState<string>('all');
   const [invoiceSearch, setInvoiceSearch] = useState('');
@@ -285,6 +295,26 @@ export function CustomersWorkspace({
       return [...next];
     });
   }
+
+  function showCustomersView(next: CustomersView) {
+    setWorkspaceView(next);
+    if (next !== 'customers') setShowAddForm(false);
+    setMessage(null);
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (next === 'payments') url.searchParams.set('view', 'payments');
+    else url.searchParams.delete('view');
+    const nextUrl = url.pathname + url.search + url.hash;
+    const current = window.location.pathname + window.location.search + window.location.hash;
+    if (nextUrl !== current) window.history.replaceState({}, '', nextUrl);
+  }
+
+  useEffect(() => {
+    if (!openPaymentsRequest || !permissions.canManageStripe) return;
+    showCustomersView('payments');
+    // Settings asks for this screen; the request counter is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openPaymentsRequest]);
 
   useEffect(() => {
     return subscribeToDocuments(setAllDocuments);
@@ -1180,7 +1210,7 @@ export function CustomersWorkspace({
   return (
     <div className="space-y-6">
       <QuickbooksSavingShield open={qboSaving} />
-      {selectedCustomer ? (
+      {selectedCustomer && workspaceView !== 'payments' ? (
         <div className="space-y-4">
           <div className="bg-white rounded-2xl border border-ink-100 p-5">
             <button
@@ -1839,18 +1869,26 @@ export function CustomersWorkspace({
                 <div className="h-10 w-10 rounded-xl bg-ink-50 flex items-center justify-center">
                   {workspaceView === 'invoices' ? (
                     <FileText className="h-5 w-5 text-ink-700" />
+                  ) : workspaceView === 'payments' ? (
+                    <CreditCard className="h-5 w-5 text-ink-700" />
                   ) : (
                     <Users className="h-5 w-5 text-ink-700" />
                   )}
                 </div>
                 <div>
                   <h2 className="text-lg font-bold text-gray-900">
-                    {workspaceView === 'invoices' ? t('customers.invoices') : t('customers.workspaceTitle')}
+                    {workspaceView === 'invoices'
+                      ? t('customers.invoices')
+                      : workspaceView === 'payments'
+                        ? t('customers.payments')
+                        : t('customers.workspaceTitle')}
                   </h2>
                   <p className="text-xs text-gray-500">
                     {workspaceView === 'invoices'
                       ? t('customers.invoicesSubtitle')
-                      : t('customers.customersSubtitle')}
+                      : workspaceView === 'payments'
+                        ? t('customers.paymentsSubtitle')
+                        : t('customers.customersSubtitle')}
                   </p>
                 </div>
               </div>
@@ -1859,10 +1897,7 @@ export function CustomersWorkspace({
                   <div className="inline-flex rounded-xl border border-ink-200 overflow-hidden">
                     <button
                       type="button"
-                      onClick={() => {
-                        setWorkspaceView('customers');
-                        setMessage(null);
-                      }}
+                      onClick={() => showCustomersView('customers')}
                       className={`px-3 py-2 text-xs font-bold ${
                         workspaceView === 'customers'
                           ? 'bg-ink-700 text-white'
@@ -1873,11 +1908,7 @@ export function CustomersWorkspace({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setWorkspaceView('invoices');
-                        setShowAddForm(false);
-                        setMessage(null);
-                      }}
+                      onClick={() => showCustomersView('invoices')}
                       className={`px-3 py-2 text-xs font-bold inline-flex items-center gap-1.5 ${
                         workspaceView === 'invoices'
                           ? 'bg-ink-700 text-white'
@@ -1887,6 +1918,20 @@ export function CustomersWorkspace({
                       <FileText className="h-3.5 w-3.5" />
                       {t('customers.invoices')}
                     </button>
+                    {permissions.canManageStripe && (
+                      <button
+                        type="button"
+                        onClick={() => showCustomersView('payments')}
+                        className={`px-3 py-2 text-xs font-bold inline-flex items-center gap-1.5 ${
+                          workspaceView === 'payments'
+                            ? 'bg-ink-700 text-white'
+                            : 'bg-white text-ink-800 hover:bg-ink-50'
+                        }`}
+                      >
+                        <CreditCard className="h-3.5 w-3.5" />
+                        {t('customers.payments')}
+                      </button>
+                    )}
                   </div>
                 )}
                 {workspaceView === 'customers' && permissions.canEditCustomers && (
@@ -1905,7 +1950,9 @@ export function CustomersWorkspace({
               </div>
             </div>
 
-            {workspaceView === 'invoices' ? (
+            {workspaceView === 'payments' && permissions.canManageStripe && tenantId ? (
+              <StripeDashboard tenantId={tenantId} embedded />
+            ) : workspaceView === 'invoices' ? (
               <div className="space-y-4">
                 {message && (
                   <p className="text-xs font-medium text-ink-800 bg-ink-50 border border-ink-100 rounded-lg px-3 py-2">

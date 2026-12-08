@@ -421,6 +421,8 @@ const extra = {
     invoicesSubtitle: 'Invoices & estimates across all customers',
     customers: 'Customers',
     invoices: 'Invoices',
+    payments: 'Payments',
+    paymentsSubtitle: 'Card and bank payments, refunds, payouts, and Stripe requests.',
     addCustomer: 'Add Customer',
     today: 'Today',
     thisWeek: 'This week',
@@ -2451,6 +2453,25 @@ const extra = {
     tryAgain: 'Try again',
     connectReaderHint: 'Connect a card reader to charge.',
     retailBadge: 'Retail'
+  },
+  stripeDash: {
+    title: 'Payments',
+    intro:
+      'This is the nursery’s Stripe account. Open a payment to see its status or refund it. Alerts at the top are where Stripe asks for anything it still needs, including documents. Disputes is where you send evidence. Balance and payouts show what is available and what went to the bank. Account is the bank and business details.',
+    notConfigured:
+      'This computer does not have the Stripe keys, so the payment list cannot open here. On nurseryos.app, Customers → Payments opens the nursery’s Stripe account.',
+    notConnected: 'This nursery is not connected to Stripe yet. Connect it in Settings.',
+    loadFailed: 'Could not open the Stripe dashboard.',
+    loading: 'Opening Stripe…',
+    open: 'Open payments',
+    payments: 'Payments',
+    disputes: 'Disputes',
+    balance: 'Balance',
+    payouts: 'Payouts',
+    account: 'Account',
+    methods: 'Payment methods',
+    documents: 'Documents',
+    finishSetup: 'Stripe still needs a few details before payouts can run.'
   }
 } as const;
 

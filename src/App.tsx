@@ -962,7 +962,6 @@ function NurseryApp({
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col">
         <Header
-          orders={[]}
           nurseryName={tenant.name}
           userEmail={userEmail}
           role={memberState.role}
@@ -1031,7 +1030,6 @@ function NurseryApp({
       >
         <div className="min-h-screen bg-slate-100/90 flex flex-col">
           <Header
-            orders={[]}
             nurseryName={tenant.name}
             userEmail={userEmail}
             role={memberState.role}
@@ -1166,7 +1164,6 @@ function NurseryApp({
     return (
       <div className="min-h-screen bg-slate-100/90 flex flex-col">
         <Header
-          orders={[]}
           nurseryName={tenant.name}
           userEmail={userEmail}
           role={memberState.role}
@@ -1210,7 +1207,6 @@ function NurseryApp({
     >
     <div className="min-h-screen bg-slate-100/90 flex flex-col font-sans text-gray-900">
       <Header
-        orders={visibleOrders}
         nurseryName={tenant.name}
         userEmail={userEmail}
         role={memberState.role}
@@ -1221,12 +1217,6 @@ function NurseryApp({
         onManageTeam={permissions.canManageTeam ? () => setShowTeamManager(true) : undefined}
         onManagePackages={undefined}
         onBackToSeller={onBackToSeller}
-        onSelectOrder={(id) => {
-          setSelectedOrderId(id);
-          setSelectedTruckId(null);
-          setIsEditingTruck(false);
-          setActiveTab('orders');
-        }}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col lg:flex-row gap-6">

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Clock, CheckCircle2, LogOut, CloudUpload, RefreshCw, Bell, Settings } from 'lucide-react';
-import { CustomerOrder, MemberRole, TenantMember } from '../types';
+import { LogOut, CloudUpload, RefreshCw, Bell, Settings } from 'lucide-react';
+import { MemberRole, TenantMember } from '../types';
 import { getFallbackReason, isUsingFallback, reconnectAndSyncToCloud } from '../lib/db';
 import { reloadAppForUpdates } from '../lib/reloadApp';
 import { BrandLogo } from './BrandLogo';
@@ -8,7 +8,6 @@ import { getMemberRoles } from '../lib/permissions';
 import { useRoleLabel, useT } from '../lib/i18n';
 
 interface HeaderProps {
-  orders: CustomerOrder[];
   nurseryName: string;
   userEmail?: string;
   role?: MemberRole;
@@ -19,11 +18,9 @@ interface HeaderProps {
   onNotificationSettings?: () => void;
   onManagePackages?: () => void;
   onBackToSeller?: () => void;
-  onSelectOrder?: (orderId: string) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  orders,
   nurseryName,
   userEmail,
   role,
@@ -33,15 +30,10 @@ export const Header: React.FC<HeaderProps> = ({
   onManageTeam,
   onNotificationSettings,
   onManagePackages,
-  onBackToSeller,
-  onSelectOrder
+  onBackToSeller
 }) => {
   const t = useT();
   const { rolesLabel } = useRoleLabel();
-  // Calculate total pending vs total completed orders
-  const activeOrders = orders.filter((o) => o.status !== 'completed');
-  const completedOrders = orders.filter((o) => o.status === 'completed');
-  
   const fallbackActive = isUsingFallback();
   const fallbackReason = getFallbackReason();
   const [syncing, setSyncing] = useState(false);
@@ -71,21 +63,8 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="bg-ink-950 text-white shadow-md border-b border-ink-900 pt-[env(safe-area-inset-top)]">
-      <style>{`
-        .no-scrollbar::-webkit-scrollbar {
-          display: none;
-        }
-        .no-scrollbar {
-          -ms-overflow-style: none;
-          scrollbar-width: none;
-        }
-      `}</style>
-
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-4">
-        <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3 md:gap-4">
-          
-          {/* Brand + actions — wrap so Refresh/Sign out are never clipped on phones */}
-          <div className="flex flex-col gap-2.5 min-w-0 w-full md:w-auto">
+        <div className="flex flex-col gap-2.5 min-w-0">
             <div className="flex items-center gap-3 min-w-0">
               <BrandLogo variant="icon" size="md" showText={false} nurseryName={nurseryName} />
               <div className="min-w-0">
@@ -182,81 +161,6 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Quick Metrics & Sliders */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto lg:max-w-2xl">
-            
-            {/* Pending Orders scroll */}
-            <div className="bg-white/5 border border-white/20 rounded-xl px-4 py-2.5 flex flex-col justify-center min-w-[260px] sm:max-w-xs md:max-w-md">
-              <div className="flex items-center justify-between mb-1.5 gap-2">
-                <div className="flex items-center space-x-1.5">
-                  <Clock className="h-4 w-4 text-white/70 shrink-0" />
-                  <span className="text-[10px] uppercase tracking-wider font-mono text-white/80">{t('header.pendingToLoad')}</span>
-                </div>
-                <span className="bg-white/15 text-white px-1.5 py-0.5 rounded text-[9px] font-mono font-bold shrink-0 border border-white/20">
-                  {t('header.ordersCount', { count: activeOrders.length })}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 -mx-1 px-1">
-                {activeOrders.length === 0 ? (
-                  <span className="text-xs text-white/50 font-mono italic">{t('header.noPending')}</span>
-                ) : (
-                  activeOrders.map((o) => {
-                    const isCurrentlyLoading = o.status === 'loading';
-                    return (
-                      <button
-                        key={o.id}
-                        type="button"
-                        onClick={() => onSelectOrder?.(o.id)}
-                        className={`inline-flex shrink-0 items-center space-x-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer hover:scale-105 active:scale-95 ${
-                          isCurrentlyLoading
-                            ? 'bg-amber-500 text-amber-950 border-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.25)] animate-pulse'
-                            : 'bg-white/10 text-white border-white/30 hover:bg-white/20'
-                        }`}
-                        title={`Click to view ${o.customerName}`}
-                      >
-                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${isCurrentlyLoading ? 'bg-amber-950' : 'bg-white/80'}`} />
-                        <span className="truncate max-w-[100px]">{o.customerName}</span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* Shipped Today scroll */}
-            <div className="bg-white/5 border border-white/20 rounded-xl px-4 py-2.5 flex flex-col justify-center min-w-[260px] sm:max-w-xs md:max-w-md">
-              <div className="flex items-center justify-between mb-1.5 gap-2">
-                <div className="flex items-center space-x-1.5">
-                  <CheckCircle2 className="h-4 w-4 text-white/70 shrink-0" />
-                  <span className="text-[10px] uppercase tracking-wider font-mono text-white/80">{t('header.shippedToday')}</span>
-                </div>
-                <span className="bg-white/15 text-white px-1.5 py-0.5 rounded text-[9px] font-mono font-bold shrink-0 border border-white/20">
-                  {t('header.shippedCount', { count: completedOrders.length })}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 -mx-1 px-1">
-                {completedOrders.length === 0 ? (
-                  <span className="text-xs text-white/50 font-mono italic">{t('header.noneShippedToday')}</span>
-                ) : (
-                  completedOrders.map((o) => (
-                    <button
-                      key={o.id}
-                      type="button"
-                      onClick={() => onSelectOrder?.(o.id)}
-                      className="inline-flex shrink-0 items-center space-x-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-white/10 text-white border border-white/30 hover:bg-white/20 transition-all cursor-pointer hover:scale-105 active:scale-95"
-                      title={`Click to view completed ${o.customerName}`}
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full bg-white/80 shrink-0" />
-                      <span className="truncate max-w-[100px]">{o.customerName}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-            </div>
-
-          </div>
-
-        </div>
       </div>
 
       {fallbackActive && (

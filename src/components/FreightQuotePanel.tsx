@@ -76,7 +76,7 @@ function TruckEtaBox({ tenantId, truckId }: { tenantId: string; truckId: string 
 
   if (!eta) return null;
   return (
-    <div className="mx-4 mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+    <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3">
       <p className="text-[10px] font-bold uppercase tracking-wide text-emerald-800">Truck booked</p>
       <p className="mt-1 text-sm font-semibold text-emerald-950">
         {eta.carrierName} · ETA {formatQuoteDay(eta.etaDate)} at {formatQuoteTime(eta.etaTime)}
@@ -413,7 +413,7 @@ export const FreightQuotePanel: React.FC<{
     <button
       type="button"
       onClick={() => setDetailsOpen(true)}
-      className="mx-4 mt-4 flex w-[calc(100%-2rem)] items-center justify-between gap-3 rounded-2xl border border-ink-600/20 bg-white px-4 py-2.5 text-left shadow-sm"
+      className="mt-4 flex w-full items-center justify-between gap-3 rounded-2xl border border-white/20 bg-white px-4 py-2.5 text-left shadow-sm"
     >
       <span className="min-w-0">
         <span className="block text-[10px] font-bold uppercase tracking-wide text-ink-700">Freight quotes</span>

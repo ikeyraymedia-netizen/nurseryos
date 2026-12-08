@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import express from 'express';
 import {
   freightAcceptanceEmail,
+  freightRequestEmail,
   freightCarrierDrafts,
   freightCommodity,
   needsTreeTarp,
@@ -210,8 +211,20 @@ function publicPayload(docId: string, data: Record<string, unknown>, url: string
     chosenQuoteId: data.chosenQuoteId ? String(data.chosenQuoteId) : null,
     emailedTo: Array.isArray(data.acceptanceEmailedTo)
       ? data.acceptanceEmailedTo.map((email) => String(email || '').trim()).filter(Boolean)
+      : [],
+    requestEmailedTo: Array.isArray(data.quoteRequestedEmailedTo)
+      ? data.quoteRequestedEmailedTo.map((email) => String(email || '').trim()).filter(Boolean)
       : []
   };
+}
+
+function quoteEmailHtml(text: string, url: string): string {
+  return text
+    .split('\n\n')
+    .map((part) =>
+      part === url ? `<p><a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>` : `<p>${escapeHtml(part)}</p>`
+    )
+    .join('');
 }
 
 const recentSubmits = new Map<string, number[]>();
@@ -383,6 +396,13 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         res.status(400).json({ error: 'Choose at least one pickup address.' });
         return;
       }
+      const carriers = await loadFreightCarriers(tenantId);
+      if (carriers.length === 0) {
+        res.status(400).json({
+          error: 'Add carrier and broker emails in Settings → Nursery before getting quotes.'
+        });
+        return;
+      }
       const snapshot = await loadSnapshot(tenantId, truckId);
       const existing = await findRequest(tenantId, truckId);
       const token = existing?.id || crypto.randomBytes(18).toString('base64url');
@@ -403,8 +423,41 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         { merge: true }
       );
       await getAdminDb().doc(`freightQuoteTokens/${token}`).set({ tenantId, truckId }, { merge: true });
-      const saved = await quoteCollection(tenantId).doc(token).get();
-      res.json(publicPayload(token, saved.data() || {}, `${originFrom(req)}/quote/${token}`));
+      const url = `${originFrom(req)}/quote/${token}`;
+      const quoteRef = quoteCollection(tenantId).doc(token);
+      try {
+        const mail = freightRequestEmail({
+          nurseryName: snapshot.nurseryName,
+          truckName: snapshot.truckName,
+          loadingDate: snapshot.loadingDate,
+          url
+        });
+        await sendTenantInvoiceEmail({
+          tenantId,
+          to: carriers[0].email,
+          cc: carriers.slice(1).map((carrier) => carrier.email),
+          subject: mail.subject,
+          text: mail.text,
+          html: quoteEmailHtml(mail.text, url),
+          fromNameOverride: snapshot.nurseryName
+        });
+        await quoteRef.set(
+          {
+            quoteRequestedEmailedAt: now,
+            quoteRequestedEmailedTo: carriers.map((carrier) => carrier.email)
+          },
+          { merge: true }
+        );
+      } catch (err) {
+        const saved = await quoteRef.get();
+        res.status(502).json({
+          ...publicPayload(token, saved.data() || {}, url),
+          emailError: (err as Error).message || 'The link was saved, but the email could not be sent.'
+        });
+        return;
+      }
+      const saved = await quoteRef.get();
+      res.json(publicPayload(token, saved.data() || {}, url));
     } catch (err) {
       if (sendAuthError(res, err)) return;
       const status = (err as { status?: number }).status || 500;
@@ -471,21 +524,13 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
           amount: chosen?.amount || 0,
           url
         });
-        const html = mail.text
-          .split('\n\n')
-          .map((part) =>
-            part === url
-              ? `<p><a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`
-              : `<p>${escapeHtml(part)}</p>`
-          )
-          .join('');
         await sendTenantInvoiceEmail({
           tenantId,
           to: carriers[0].email,
           cc: carriers.slice(1).map((carrier) => carrier.email),
           subject: mail.subject,
           text: mail.text,
-          html,
+          html: quoteEmailHtml(mail.text, url),
           fromNameOverride: String(existing.data()?.nurseryName || 'Nursery')
         });
         await existing.ref.set(

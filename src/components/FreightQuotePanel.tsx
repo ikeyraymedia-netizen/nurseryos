@@ -18,6 +18,7 @@ interface FreightQuoteRequest {
   quotes: FreightQuoteReply[];
   chosenQuoteId: string | null;
   emailedTo?: string[];
+  requestEmailedTo?: string[];
 }
 
 async function authHeaders(): Promise<HeadersInit> {
@@ -182,9 +183,16 @@ export const FreightQuotePanel: React.FC<{
         body: JSON.stringify({ tenantId, truckId, pickups, commodity, treeTarp: needsTreeTarp(commodity, treeTarp) })
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || 'Could not open a quote link.');
-      setRequest(data);
-      setPickupOpen(false);
+      if (data?.token) {
+        setRequest(data);
+        setPickupOpen(false);
+        setDetailsOpen(true);
+      }
+      if (!res.ok || data?.emailError) {
+        const message = data?.emailError || data?.error || 'Could not email the quote link.';
+        if (data?.token) setError(message);
+        else setPickupError(message);
+      }
     } catch (err) {
       setPickupError(err instanceof Error ? err.message : 'Could not open a quote link.');
     } finally {
@@ -221,7 +229,9 @@ export const FreightQuotePanel: React.FC<{
       ? `Using ${chosen.carrierName} · ${money(chosen.amount)}`
       : request?.quotes.length
         ? `${request.quotes.length} ${request.quotes.length === 1 ? 'rate' : 'rates'}`
-        : 'Open to get a carrier rate';
+        : request?.requestEmailedTo?.length
+          ? 'Quote link emailed'
+          : 'Open to get a carrier rate';
 
   return (
     <>
@@ -244,7 +254,7 @@ export const FreightQuotePanel: React.FC<{
           <p className="text-[10px] font-bold uppercase tracking-wide text-ink-700">Freight quotes</p>
           <p className="mt-1 text-sm font-semibold text-gray-900">Truck type: {equipment}</p>
           <p className="mt-1 text-sm text-gray-600">
-            Carriers use the private link to send a rate. Use this rate emails the carriers and brokers saved in Settings → Nursery.
+            Get quotes emails the link to the carriers and brokers in Settings → Nursery. They open it and enter a rate. Use this rate emails them when you need the truck.
           </p>
         </div>
         <div className="flex gap-2">
@@ -300,6 +310,11 @@ export const FreightQuotePanel: React.FC<{
               {copied ? 'Copied' : 'Copy link'}
             </button>
           </div>
+          {request.requestEmailedTo?.length ? (
+            <p className="text-xs font-semibold text-emerald-800">
+              Emailed the quote link to {request.requestEmailedTo.join(', ')}.
+            </p>
+          ) : null}
           <div className="text-xs text-gray-600">
             {shownPickups.map((address, index) => (
               <p key={`${address}-${index}`} className="whitespace-pre-line">

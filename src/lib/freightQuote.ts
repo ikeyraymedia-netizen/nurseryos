@@ -196,6 +196,25 @@ export function freightCarrierDrafts(
   return { carriers };
 }
 
+export function freightRequestEmail(input: {
+  nurseryName: string;
+  truckName: string;
+  loadingDate: string;
+  url: string;
+}): { subject: string; text: string } {
+  const when = isQuoteDate(input.loadingDate) ? formatQuoteDay(input.loadingDate) : '';
+  const subject = `Freight quote — ${input.truckName}`;
+  const text = [
+    `${input.nurseryName} needs a rate for this truck.`,
+    when ? `Pickup is ${when}.` : '',
+    'Open this link and enter your rate:',
+    input.url
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  return { subject, text };
+}
+
 export function freightAcceptanceEmail(input: {
   nurseryName: string;
   truckName: string;

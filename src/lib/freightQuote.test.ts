@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightStop, needsTreeTarp, quoteWeightLabel, totalStopWeight } from './freightQuote.ts';
+import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightRequestEmail, freightStop, needsTreeTarp, quoteWeightLabel, totalStopWeight } from './freightQuote.ts';
 
 test('city and state come from the last address line', () => {
   assert.equal(cityState('11428 US 165\nForest Hill, LA 71430'), 'Forest Hill, LA');
@@ -68,6 +68,18 @@ test('carrier emails keep valid addresses and reject a bad one', () => {
   assert.deepEqual(freightCarrierDrafts([{ name: 'Bayou Broker', email: 'not-an-email' }]), {
     error: 'Enter a valid email for each carrier or broker.'
   });
+});
+
+test('getting quotes emails the carrier the link', () => {
+  const mail = freightRequestEmail({
+    nurseryName: 'Bayou State Plant Co',
+    truckName: 'Green Goods',
+    loadingDate: '2026-12-08',
+    url: 'https://nurseryos.app/quote/abc'
+  });
+  assert.match(mail.subject, /Green Goods/);
+  assert.match(mail.text, /enter your rate/i);
+  assert.match(mail.text, /https:\/\/nurseryos\.app\/quote\/abc/);
 });
 
 test('using a rate writes the booking email', () => {

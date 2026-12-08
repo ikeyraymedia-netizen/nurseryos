@@ -1548,7 +1548,18 @@ const extra = {
     checkPaymentVendorInvoice: 'Vendor inv #',
     checkPaymentBillDate: 'Bill date',
     checkPaymentAmount: 'Amount',
+    checkPaymentPaid: 'Paid',
+    checkPaymentBillTotal: 'Bill',
     checkPaymentTotal: 'Total',
+    checkPaymentSave: 'Save payment',
+    checkPaymentVoid: 'Void payment',
+    checkPaymentVoidConfirm:
+      'Void this payment? The bills open back up so you can pay them again with a new check.',
+    checkPaymentSaved: 'Payment updated.',
+    checkPaymentVoided: 'Payment voided. Those bills can be paid again.',
+    checkPaymentQboSkipped: 'QuickBooks was not connected, so only NurseryOS was updated.',
+    checkPaymentElectronic:
+      'This payment was sent through Melio or Stripe. Void it there. This screen is for a recorded check.',
     markSelectedPaidDone: 'Marked {{n}} bills paid · {{ref}}.',
     markPaidSameVendor: 'Selected bills must be for the same vendor to mark them paid with one payment.',
     payViaMelio: 'Pay via Melio',

@@ -1558,7 +1558,18 @@ const extra = {
     checkPaymentVendorInvoice: 'Fact. proveedor #',
     checkPaymentBillDate: 'Fecha de factura',
     checkPaymentAmount: 'Monto',
+    checkPaymentPaid: 'Pagado',
+    checkPaymentBillTotal: 'Factura',
     checkPaymentTotal: 'Total',
+    checkPaymentSave: 'Guardar pago',
+    checkPaymentVoid: 'Anular pago',
+    checkPaymentVoidConfirm:
+      '¿Anular este pago? Las facturas vuelven a quedar abiertas para pagarlas de nuevo con otro cheque.',
+    checkPaymentSaved: 'Pago actualizado.',
+    checkPaymentVoided: 'Pago anulado. Esas facturas se pueden pagar de nuevo.',
+    checkPaymentQboSkipped: 'QuickBooks no estaba conectado, así que solo se actualizó NurseryOS.',
+    checkPaymentElectronic:
+      'Este pago se envió por Melio o Stripe. Anúlelo allí. Esta pantalla es para un cheque registrado.',
     markSelectedPaidDone: '{{n}} facturas marcadas pagadas · {{ref}}.',
     markPaidSameVendor: 'Las facturas seleccionadas deben ser del mismo proveedor para marcarlas pagadas con un solo pago.',
     payViaMelio: 'Pagar con Melio',

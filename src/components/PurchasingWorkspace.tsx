@@ -86,7 +86,11 @@ import {
   payVendorBillMelio,
   refreshVendorBillMelioPayment
 } from '../lib/melio';
-import { pushBillPaymentToQuickbooks, pushVendorBillToQuickbooks } from '../lib/quickbooks';
+import {
+  pushBillPaymentToQuickbooks,
+  pushVendorBillToQuickbooks,
+  reviseVendorBillPayment
+} from '../lib/quickbooks';
 import { QuickbooksSavingShield } from './QuickbooksSavingShield';
 import { logAuditEvent } from '../lib/audit';
 import { BankFeedPanel } from './BankFeedPanel';
@@ -1295,7 +1299,10 @@ export function PurchasingWorkspace({
               }
               return null;
             })()}
-            {bill.status === 'paid' && (bill.paymentMethod || bill.paymentReference) && (() => {
+            {(bill.status === 'paid' || (bill.amountPaid || 0) > 0.009) &&
+              bill.status !== 'payment_pending' &&
+              (bill.paymentMethod || bill.paymentReference) &&
+              (() => {
               const label = `${formatPaymentRecord(t, bill.paymentMethod, bill.paymentReference)}${
                 bill.paidAt ? ` · ${new Date(bill.paidAt).toLocaleDateString()}` : ''
               }`;
@@ -3063,6 +3070,8 @@ export function PurchasingWorkspace({
         <CheckPaymentModal
           bill={viewingPaymentBill}
           bills={bills}
+          busy={busy}
+          canEdit={permissions.canManageVendorBills || permissions.canPayVendorBills}
           onClose={() => setViewingPaymentBill(null)}
           onOpenBill={
             permissions.canManageVendorBills
@@ -3072,6 +3081,19 @@ export function PurchasingWorkspace({
                 }
               : undefined
           }
+          onSave={async (lines) => {
+            const voided = lines.every((line) => line.amount <= 0.009);
+            setBusy(true);
+            try {
+              const result = await reviseVendorBillPayment({ tenantId, lines });
+              const done = voided ? t('purchasing.checkPaymentVoided') : t('purchasing.checkPaymentSaved');
+              setError(null);
+              setStatus(result.qboSkipped ? `${done} ${t('purchasing.checkPaymentQboSkipped')}` : done);
+              setViewingPaymentBill(null);
+            } finally {
+              setBusy(false);
+            }
+          }}
         />
       )}
 

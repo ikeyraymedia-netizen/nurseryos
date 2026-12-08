@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'async_hooks';
 import { createHmac, timingSafeEqual } from 'crypto';
 import type { Express, Request, Response } from 'express';
+import { FieldValue } from 'firebase-admin/firestore';
 import {
   getAdminDb,
   getMemberRoles,
@@ -18,6 +19,7 @@ import {
   unsyncedInvoiceCash,
   type QboPaymentLike
 } from '../src/lib/qboPaymentSplit';
+import { rebuildBillPaymentLines, vendorBillPaymentPatch } from '../src/lib/vendorPayment';
 
 const INTUIT_AUTHORIZE = 'https://appcenter.intuit.com/connect/oauth2';
 const INTUIT_TOKEN = 'https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer';
@@ -2906,6 +2908,136 @@ async function syncPaidVendorBillPaymentUnlocked(
   return { synced: true, qboBillPaymentId: paymentId };
 }
 
+/**
+ * Change or void a saved vendor payment. QuickBooks is updated first when the
+ * payment was already synced, then the bills are reopened or rewritten.
+ */
+export async function reviseVendorBillPayment(
+  tenantId: string,
+  lines: Array<{ billId: string; amount: number }>,
+  uid: string
+): Promise<{ qboUpdated: boolean; qboSkipped: boolean }> {
+  if (!lines.length) {
+    throw Object.assign(new Error('Choose a payment to edit.'), { status: 400 });
+  }
+  const db = getAdminDb();
+  const loaded: Array<{ id: string; data: Record<string, any>; amount: number }> = [];
+  for (const line of lines) {
+    const billId = String(line.billId || '').trim();
+    const amount = Number(line.amount);
+    if (!billId || !Number.isFinite(amount) || amount < 0) {
+      throw Object.assign(new Error('Each bill needs an amount of zero or more.'), { status: 400 });
+    }
+    const snap = await db.doc(`tenants/${tenantId}/vendorBills/${billId}`).get();
+    if (!snap.exists) {
+      throw Object.assign(new Error('One of these bills is no longer on file.'), { status: 404 });
+    }
+    const data = snap.data() || {};
+    if (data.status === 'payment_pending' || data.melioPaymentId || data.stripeOutboundPaymentId) {
+      throw Object.assign(
+        new Error('A Melio or Stripe payment has to be voided in that service. This screen is for a recorded check.'),
+        { status: 400 }
+      );
+    }
+    loaded.push({ id: billId, data, amount: Math.round(amount * 100) / 100 });
+  }
+
+  let integration: QbIntegration | null = null;
+  try {
+    integration = await loadIntegration(tenantId);
+  } catch {
+    integration = null;
+  }
+  const qboOn = Boolean(integration?.realmId);
+  const paymentIds = [
+    ...new Set(loaded.map((row) => String(row.data.qboBillPaymentId || '').trim()).filter(Boolean))
+  ];
+
+  if (qboOn && paymentIds.length) {
+    const amountByQboBill = new Map<string, number>();
+    for (const row of loaded) {
+      const qboBillId = String(row.data.qboBillId || '').trim();
+      if (qboBillId) amountByQboBill.set(qboBillId, row.amount);
+    }
+    for (const paymentId of paymentIds) {
+      let payment: any = null;
+      try {
+        const res = await qboRequest<any>(
+          tenantId,
+          'GET',
+          `/billpayment/${encodeURIComponent(paymentId)}?minorversion=65`
+        );
+        payment = res?.BillPayment;
+      } catch (err) {
+        if (isQboMissingError(err)) continue;
+        throw err;
+      }
+      if (!payment?.Id) continue;
+      const rebuilt = rebuildBillPaymentLines(
+        Array.isArray(payment.Line) ? payment.Line : [],
+        amountByQboBill
+      );
+      if (rebuilt.lines.length === 0 || rebuilt.total <= 0.009) {
+        await qboRequest<any>(tenantId, 'POST', '/billpayment?operation=delete&minorversion=65', {
+          Id: String(payment.Id),
+          SyncToken: String(payment.SyncToken ?? '0')
+        });
+      } else {
+        await qboRequest<any>(tenantId, 'POST', '/billpayment?minorversion=65', {
+          ...payment,
+          TotalAmt: rebuilt.total,
+          Line: rebuilt.lines
+        });
+      }
+    }
+  }
+
+  const now = new Date().toISOString();
+  const batch = db.batch();
+  for (const row of loaded) {
+    const patch = vendorBillPaymentPatch(Number(row.data.grandTotal) || 0, row.amount);
+    const ref = db.doc(`tenants/${tenantId}/vendorBills/${row.id}`);
+    if (patch.clearPayment) {
+      batch.set(
+        ref,
+        {
+          status: 'unpaid',
+          amountPaid: 0,
+          paymentMethod: FieldValue.delete(),
+          paymentReference: FieldValue.delete(),
+          paidAt: FieldValue.delete(),
+          qboBillPaymentId: FieldValue.delete(),
+          qboBillPaymentSyncedAt: FieldValue.delete(),
+          qboBillPaymentSyncedByUserId: FieldValue.delete(),
+          qboBillPaymentNote: FieldValue.delete(),
+          qboSyncedPaymentAmount: FieldValue.delete(),
+          updatedAt: now
+        },
+        { merge: true }
+      );
+    } else {
+      batch.set(
+        ref,
+        {
+          status: patch.status,
+          amountPaid: patch.amountPaid,
+          ...(row.data.qboBillPaymentId
+            ? {
+                qboSyncedPaymentAmount: patch.amountPaid,
+                qboBillPaymentSyncedAt: now,
+                qboBillPaymentSyncedByUserId: uid
+              }
+            : {}),
+          updatedAt: now
+        },
+        { merge: true }
+      );
+    }
+  }
+  await batch.commit();
+  return { qboUpdated: qboOn && paymentIds.length > 0, qboSkipped: !qboOn };
+}
+
 /** First invoice a QBO payment was applied to — its unapplied remainder counts as that invoice's overpayment. */
 function paymentOwnerInvoiceId(payment: any): string | null {
   for (const line of Array.isArray(payment?.Line) ? payment.Line : []) {
@@ -3939,6 +4071,28 @@ export function registerQuickbooksRoutes(app: Express) {
         success: true,
         ...result
       });
+    })
+  );
+
+  /** Edit the amount on each bill, or void the whole payment so the bills can be paid again. */
+  app.post('/api/quickbooks/revise-bill-payment', (req, res) =>
+    withAuth(req, res, async (uid) => {
+      const tenantId = String(req.body?.tenantId || '');
+      const lines = Array.isArray(req.body?.lines) ? req.body.lines : [];
+      if (!tenantId || lines.length === 0) {
+        res.status(400).json({ error: 'tenantId and lines are required.' });
+        return;
+      }
+      await assertCanPushInvoice(tenantId, uid);
+      const result = await reviseVendorBillPayment(
+        tenantId,
+        lines.map((line: { billId?: string; amount?: number }) => ({
+          billId: String(line?.billId || ''),
+          amount: Number(line?.amount)
+        })),
+        uid
+      );
+      res.json({ success: true, ...result });
     })
   );
 

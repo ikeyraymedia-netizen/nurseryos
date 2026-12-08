@@ -305,6 +305,26 @@ export async function pushBillPaymentToQuickbooks(params: {
   };
 }
 
+/** Change the amount on each bill in a saved payment, or pass 0 to void that bill off the payment. */
+export async function reviseVendorBillPayment(params: {
+  tenantId: string;
+  lines: Array<{ billId: string; amount: number }>;
+}): Promise<{ qboUpdated: boolean; qboSkipped: boolean }> {
+  const res = await fetch('/api/quickbooks/revise-bill-payment', {
+    method: 'POST',
+    headers: await authHeaders(),
+    body: JSON.stringify(params)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as any)?.error || 'Could not update this payment.');
+  }
+  return {
+    qboUpdated: Boolean((data as any)?.qboUpdated),
+    qboSkipped: Boolean((data as any)?.qboSkipped)
+  };
+}
+
 export async function fetchRecentQuickbooksInvoices(tenantId: string): Promise<{
   environment: string;
   companyName: string | null;

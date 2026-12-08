@@ -1,0 +1,726 @@
+import crypto from 'crypto';
+import express from 'express';
+import {
+  freightAcceptanceEmail,
+  freightCarrierDrafts,
+  freightCommodity,
+  needsTreeTarp,
+  FreightQuoteReply,
+  FreightQuoteStop,
+  cleanPickupAddresses,
+  dropDeliveryAddress,
+  formatQuoteDay,
+  formatQuoteTime,
+  freightStop,
+  isQuoteDate,
+  isQuoteTime,
+  quoteWeightLabel,
+  totalStopWeight
+} from '../src/lib/freightQuote';
+import { sendTenantInvoiceEmail } from './email';
+import {
+  getAdminDb,
+  getMemberRoles,
+  hasAnyRole,
+  isFirebaseAdminConfigured,
+  verifyFirebaseIdToken
+} from './firebaseAdmin';
+
+const QUOTE_ROLES = ['owner', 'admin'] as const;
+
+function escapeHtml(value: string): string {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function originFrom(req: express.Request): string {
+  const host = req.get('host');
+  if (!host) return 'http://localhost:3000';
+  const proto = req.get('x-forwarded-proto') || req.protocol || 'http';
+  return `${proto}://${host}`;
+}
+
+async function requireQuoteUser(req: express.Request, tenantId: string): Promise<void> {
+  if (!isFirebaseAdminConfigured()) {
+    throw Object.assign(new Error('Firebase Admin is not configured on the server.'), { status: 503 });
+  }
+  const header = String(req.headers.authorization || '');
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  if (!match) throw Object.assign(new Error('Sign in required.'), { status: 401 });
+  const decoded = await verifyFirebaseIdToken(match[1]);
+  const roles = await getMemberRoles(tenantId, decoded.uid);
+  if (!hasAnyRole(roles, [...QUOTE_ROLES])) {
+    throw Object.assign(new Error('Only an owner or admin can manage truck booking.'), {
+      status: 403
+    });
+  }
+}
+
+async function requireTenantMember(req: express.Request, tenantId: string): Promise<void> {
+  if (!isFirebaseAdminConfigured()) {
+    throw Object.assign(new Error('Firebase Admin is not configured on the server.'), { status: 503 });
+  }
+  const header = String(req.headers.authorization || '');
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  if (!match) throw Object.assign(new Error('Sign in required.'), { status: 401 });
+  const decoded = await verifyFirebaseIdToken(match[1]);
+  const roles = await getMemberRoles(tenantId, decoded.uid);
+  if (!roles.length) {
+    throw Object.assign(new Error('You do not have access to this nursery.'), { status: 403 });
+  }
+}
+
+function carriersRef(tenantId: string) {
+  return getAdminDb().doc(`tenants/${tenantId}/integrations/freightCarriers`);
+}
+
+async function loadFreightCarriers(tenantId: string) {
+  const snap = await carriersRef(tenantId).get();
+  const parsed = freightCarrierDrafts(snap.data()?.carriers);
+  return 'error' in parsed ? [] : parsed.carriers;
+}
+
+function sendAuthError(res: express.Response, err: unknown): boolean {
+  const status = typeof (err as { status?: number })?.status === 'number' ? (err as { status: number }).status : 0;
+  if (status === 401 || status === 403 || status === 503) {
+    res.status(status).json({ error: (err as { message?: string }).message || 'Unauthorized.' });
+    return true;
+  }
+  return false;
+}
+
+function asReplies(value: unknown): FreightQuoteReply[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((row) => {
+      const quote = row as Partial<FreightQuoteReply>;
+      const amount = Number(quote.amount);
+      if (!quote.id || !quote.carrierName || !Number.isFinite(amount)) return null;
+      return {
+        id: String(quote.id),
+        carrierName: String(quote.carrierName).slice(0, 80),
+        amount: Math.round(amount * 100) / 100,
+        pickupWindow: String(quote.pickupWindow || '').slice(0, 80),
+        pickupDate: String(quote.pickupDate || '').slice(0, 10),
+        pickupTime: String(quote.pickupTime || '').slice(0, 5),
+        deliveryDate: String(quote.deliveryDate || '').slice(0, 10),
+        deliveryTime: String(quote.deliveryTime || '').slice(0, 5),
+        note: String(quote.note || '').slice(0, 240),
+        submittedAt: String(quote.submittedAt || ''),
+        bookedAt: String(quote.bookedAt || ''),
+        etaDate: String(quote.etaDate || '').slice(0, 10),
+        etaTime: String(quote.etaTime || '').slice(0, 5)
+      };
+    })
+    .filter((row): row is FreightQuoteReply => Boolean(row));
+}
+
+async function loadSnapshot(tenantId: string, truckId: string) {
+  const db = getAdminDb();
+  const tenantSnap = await db.doc(`tenants/${tenantId}`).get();
+  const truckSnap = await db.doc(`tenants/${tenantId}/trucks/${truckId}`).get();
+  if (!tenantSnap.exists || !truckSnap.exists) {
+    throw Object.assign(new Error('That truck was not found.'), { status: 404 });
+  }
+  const tenant = tenantSnap.data() || {};
+  const truck = truckSnap.data() || {};
+  const loadingDate = String(truck.loadingDate || '');
+  const orderIds = Array.isArray(truck.orderIds) ? truck.orderIds.map(String) : [];
+  if (!loadingDate || orderIds.length === 0) {
+    throw Object.assign(
+      new Error('Add the delivery stops and a loading date before requesting quotes.'),
+      { status: 400 }
+    );
+  }
+
+  const stops: FreightQuoteStop[] = [];
+  for (const orderId of orderIds) {
+    const orderSnap = await db.doc(`tenants/${tenantId}/orders/${orderId}`).get();
+    if (!orderSnap.exists) continue;
+    const order = orderSnap.data() || {};
+    let shipping = '';
+    const customerId = String(order.customerId || '');
+    if (customerId) {
+      const customerSnap = await db.doc(`tenants/${tenantId}/customers/${customerId}`).get();
+      const customer = customerSnap.data() || {};
+      shipping = String(customer.shippingAddress || customer.receiverAddress || '');
+    }
+    const bolDraft = truck.bolDraft && typeof truck.bolDraft === 'object' ? truck.bolDraft : {};
+    const bolAddresses =
+      bolDraft.receiverAddresses && typeof bolDraft.receiverAddresses === 'object'
+        ? (bolDraft.receiverAddresses as Record<string, unknown>)
+        : {};
+    const fromBol = String(bolAddresses[orderId] || '');
+    stops.push(
+      freightStop({
+        customerName: String(order.customerName || 'Delivery'),
+        shippingAddress: dropDeliveryAddress(fromBol, shipping),
+        weightLbs: 0
+      })
+    );
+  }
+  if (stops.length === 0) {
+    throw Object.assign(new Error('Add the delivery stops before requesting quotes.'), { status: 400 });
+  }
+
+  return {
+    truckName: String(truck.name || 'Truck'),
+    truckType: String(truck.truckType || ''),
+    loadingDate,
+    nurseryName: String(tenant.name || 'Nursery'),
+    stops,
+    totalWeightLbs: totalStopWeight(stops)
+  };
+}
+
+function quoteCollection(tenantId: string) {
+  return getAdminDb().collection(`tenants/${tenantId}/freightQuotes`);
+}
+
+async function findRequest(tenantId: string, truckId: string) {
+  const snap = await quoteCollection(tenantId).where('truckId', '==', truckId).get();
+  const docs = snap.docs.sort((a, b) =>
+    String(b.data().createdAt || '').localeCompare(String(a.data().createdAt || ''))
+  );
+  return docs[0] || null;
+}
+
+function publicPayload(docId: string, data: Record<string, unknown>, url: string) {
+  const pickups = cleanPickupAddresses(data.pickups);
+  const fallback = String(data.pickup || '').trim();
+  const shown = pickups.length ? pickups : fallback ? [fallback] : [];
+  return {
+    token: docId,
+    url,
+    truckId: String(data.truckId || ''),
+    truckName: String(data.truckName || ''),
+    truckType: String(data.truckType || ''),
+    loadingDate: String(data.loadingDate || ''),
+    commodity: freightCommodity(data.commodity),
+    treeTarp: needsTreeTarp(data.commodity, data.treeTarp),
+    nurseryName: String(data.nurseryName || ''),
+    pickup: shown[0] || '',
+    pickups: shown,
+    stops: Array.isArray(data.stops) ? data.stops : [],
+    totalWeightLbs: Number(data.totalWeightLbs) || 0,
+    quotes: asReplies(data.quotes),
+    chosenQuoteId: data.chosenQuoteId ? String(data.chosenQuoteId) : null,
+    emailedTo: Array.isArray(data.acceptanceEmailedTo)
+      ? data.acceptanceEmailedTo.map((email) => String(email || '').trim()).filter(Boolean)
+      : []
+  };
+}
+
+const recentSubmits = new Map<string, number[]>();
+
+function allowSubmit(token: string): boolean {
+  const now = Date.now();
+  const recent = (recentSubmits.get(token) || []).filter((at) => now - at < 60 * 60 * 1000);
+  if (recent.length >= 20) return false;
+  recent.push(now);
+  recentSubmits.set(token, recent);
+  return true;
+}
+
+function quotePage(input: {
+  token: string;
+  nurseryName: string;
+  truckName: string;
+  truckType: string;
+  loadingDate: string;
+  commodity: string;
+  treeTarp: boolean;
+  pickups: string[];
+  stops: FreightQuoteStop[];
+  totalWeightLbs: number;
+  chosen: FreightQuoteReply | null;
+  error?: string;
+  sent?: boolean;
+  booked?: boolean;
+}): string {
+  const dateLabel = input.loadingDate
+    ? new Date(`${input.loadingDate}T00:00:00`).toLocaleDateString('en-US', {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric'
+      })
+    : '';
+  const addressHtml = (address: string) => escapeHtml(address).replace(/\n/g, '<br />');
+  const pickups = input.pickups
+    .map(
+      (address, index) =>
+        `<li><strong>Pickup ${index + 1}.</strong><span>${addressHtml(address)}</span></li>`
+    )
+    .join('');
+  const stops = input.stops
+    .map((stop, index) => {
+      const address = String(stop.address || '').trim();
+      return `<li><strong>Drop ${index + 1}.</strong> ${escapeHtml(stop.customer)}
+        <span>${address ? addressHtml(address) : 'No delivery address on the bill of lading'}</span></li>`;
+    })
+    .join('');
+  const weightLabel = quoteWeightLabel(input.truckType);
+  const banner = input.booked
+    ? '<p class="ok">Booked. The nursery can see the ETA on this truck.</p>'
+    : input.sent
+      ? '<p class="ok">Quote received. The nursery can see it on this truck.</p>'
+      : input.error
+        ? `<p class="err">${escapeHtml(input.error)}</p>`
+        : '';
+  const chosen = input.chosen;
+  const booking = !chosen
+    ? ''
+    : chosen.bookedAt
+      ? `<section class="card" id="book"><p class="kicker">Truck booked</p><p>We need this truck, and ${escapeHtml(chosen.carrierName)} marked it booked. Pickup at ${escapeHtml(formatQuoteTime(chosen.pickupTime))}. ETA ${escapeHtml(formatQuoteDay(chosen.etaDate))} at ${escapeHtml(formatQuoteTime(chosen.etaTime))}.</p></section>`
+      : `<section class="card" id="book"><p class="kicker">We need this truck</p><p>We accepted the rate from ${escapeHtml(chosen.carrierName)}. Confirm the truck is booked, enter the pickup time, and enter the ETA.</p>
+      <form method="post" action="/quote/${encodeURIComponent(input.token)}/book">
+        <label>Pickup date</label>
+        <p class="locked">${escapeHtml(dateLabel || 'Load date not set')}</p>
+        <label for="bookPickupTime">Pickup time</label>
+        <input id="bookPickupTime" name="pickupTime" type="time" required value="${escapeHtml(chosen.pickupTime || '')}" />
+        <div class="when">
+          <div><label for="etaDate">ETA date</label><input id="etaDate" name="etaDate" type="date" required /></div>
+          <div><label for="etaTime">ETA time</label><input id="etaTime" name="etaTime" type="time" required /></div>
+        </div>
+        <button type="submit">Truck is booked</button>
+      </form></section>`;
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Freight quote</title>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"; background: #f4f7f8; color: #142126; }
+    main { max-width: 34rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+    h1 { font-size: 1.45rem; margin: 0.2rem 0; font-weight: 700; }
+    .kicker { letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.72rem; color: #0e7490; font-weight: 700; }
+    .card { background: white; border: 1px solid #d7e3e6; border-radius: 16px; padding: 1rem 1.1rem; margin-top: 1rem; }
+    li { margin: 0.7rem 0; }
+    li span { display: block; color: #52666c; font-size: 0.92rem; margin-top: 0.15rem; }
+    label { display: block; font-size: 0.82rem; font-weight: 700; margin: 0.8rem 0 0.3rem; }
+    input, textarea { width: 100%; box-sizing: border-box; border: 1px solid #c5d4d8; border-radius: 10px; padding: 0.7rem 0.75rem; font: inherit; }
+    button { margin-top: 1rem; background: #0e7490; color: white; border: 0; border-radius: 12px; padding: 0.8rem 1rem; font: inherit; font-weight: 700; width: 100%; }
+    .ok { background: #ecfdf3; color: #166534; padding: 0.7rem 0.8rem; border-radius: 10px; }
+    .err { background: #fef2f2; color: #991b1b; padding: 0.7rem 0.8rem; border-radius: 10px; }
+    .meta { color: #3d5156; }
+    .type { font-size: 1.05rem; margin: 0.35rem 0 0; }
+    .weight { margin: 0.4rem 0 0; font-weight: 700; }
+    .locked { margin: 0.3rem 0 0; padding: 0.7rem 0.75rem; border: 1px solid #c5d4d8; border-radius: 10px; background: #eef3f4; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="kicker">${escapeHtml(input.nurseryName)}</p>
+    <h1>Freight quote</h1>
+    <p class="meta">We need a truck for this load. Pickup is ${escapeHtml(dateLabel || 'the load date')}. Choose the pickup time, and the delivery day and time.</p>
+    <p class="meta">${escapeHtml(input.truckName)}${dateLabel ? `<br />Loading ${escapeHtml(dateLabel)}` : ''}</p>
+    <p class="type"><span class="kicker">Truck type</span><br />${escapeHtml(input.truckType || 'Not set')}</p>
+    <p class="type"><span class="kicker">Commodity</span><br />${escapeHtml(input.commodity)}</p>
+    ${input.treeTarp ? '<p class="type"><span class="kicker">Tree tarp</span><br />Driver needs a tree tarp</p>' : ''}
+    ${banner}
+    <section class="card">
+      <p class="kicker">Pickups</p>
+      <ol>${pickups || '<li>Pickup address not on file</li>'}</ol>
+    </section>
+    <section class="card">
+      <p class="kicker">Drops</p>
+      <p class="meta">${input.stops.length} ${input.stops.length === 1 ? 'drop' : 'drops'}</p>
+      <ol>${stops}</ol>
+      ${weightLabel ? `<p class="weight">${escapeHtml(weightLabel)}</p>` : ''}
+    </section>
+    ${booking}
+    <form class="card" method="post" action="/quote/${encodeURIComponent(input.token)}">
+      <label for="carrierName">Carrier</label>
+      <input id="carrierName" name="carrierName" required maxlength="80" placeholder="Cajun Freight" />
+      <label for="amount">Rate</label>
+      <input id="amount" name="amount" required inputmode="decimal" placeholder="1850" />
+      <div class="when">
+        <div>
+          <label>Pickup date</label>
+          <p class="locked">${escapeHtml(dateLabel || 'Load date not set')}</p>
+        </div>
+        <div>
+          <label for="pickupTime">Pickup time</label>
+          <input id="pickupTime" name="pickupTime" type="time" required />
+        </div>
+      </div>
+      <div class="when">
+        <div>
+          <label for="deliveryDate">Delivery date</label>
+          <input id="deliveryDate" name="deliveryDate" type="date" required />
+        </div>
+        <div>
+          <label for="deliveryTime">Delivery time</label>
+          <input id="deliveryTime" name="deliveryTime" type="time" required />
+        </div>
+      </div>
+      <label for="note">Note</label>
+      <textarea id="note" name="note" maxlength="240" rows="3"></textarea>
+      <button type="submit">Send quote</button>
+    </form>
+  </main>
+</body>
+</html>`;
+}
+
+export function registerFreightQuoteRoutes(app: express.Express): void {
+  app.post('/api/freight/quotes', async (req, res) => {
+    try {
+      const tenantId = String(req.body?.tenantId || '');
+      const truckId = String(req.body?.truckId || '');
+      if (!tenantId || !truckId) {
+        res.status(400).json({ error: 'Missing truck.' });
+        return;
+      }
+      await requireQuoteUser(req, tenantId);
+      const pickups = cleanPickupAddresses(req.body?.pickups);
+      if (pickups.length === 0) {
+        res.status(400).json({ error: 'Choose at least one pickup address.' });
+        return;
+      }
+      const snapshot = await loadSnapshot(tenantId, truckId);
+      const existing = await findRequest(tenantId, truckId);
+      const token = existing?.id || crypto.randomBytes(18).toString('base64url');
+      const now = new Date().toISOString();
+      await quoteCollection(tenantId).doc(token).set(
+        {
+          ...snapshot,
+          truckId,
+          pickups,
+          pickup: pickups[0],
+          commodity: freightCommodity(req.body?.commodity),
+          treeTarp: needsTreeTarp(req.body?.commodity, req.body?.treeTarp),
+          createdAt: existing?.data()?.createdAt || now,
+          updatedAt: now,
+          quotes: asReplies(existing?.data()?.quotes),
+          chosenQuoteId: existing?.data()?.chosenQuoteId || null
+        },
+        { merge: true }
+      );
+      await getAdminDb().doc(`freightQuoteTokens/${token}`).set({ tenantId, truckId }, { merge: true });
+      const saved = await quoteCollection(tenantId).doc(token).get();
+      res.json(publicPayload(token, saved.data() || {}, `${originFrom(req)}/quote/${token}`));
+    } catch (err) {
+      if (sendAuthError(res, err)) return;
+      const status = (err as { status?: number }).status || 500;
+      res.status(status).json({ error: (err as Error).message || 'Could not open a quote link.' });
+    }
+  });
+
+  app.get('/api/freight/quotes', async (req, res) => {
+    try {
+      const tenantId = String(req.query.tenantId || '');
+      const truckId = String(req.query.truckId || '');
+      if (!tenantId || !truckId) {
+        res.status(400).json({ error: 'Missing truck.' });
+        return;
+      }
+      await requireQuoteUser(req, tenantId);
+      const existing = await findRequest(tenantId, truckId);
+      if (!existing) {
+        res.json({ request: null });
+        return;
+      }
+      res.json({
+        request: publicPayload(existing.id, existing.data() || {}, `${originFrom(req)}/quote/${existing.id}`)
+      });
+    } catch (err) {
+      if (sendAuthError(res, err)) return;
+      res.status(500).json({ error: (err as Error).message || 'Could not load quotes.' });
+    }
+  });
+
+  app.post('/api/freight/quotes/choose', async (req, res) => {
+    try {
+      const tenantId = String(req.body?.tenantId || '');
+      const truckId = String(req.body?.truckId || '');
+      const quoteId = String(req.body?.quoteId || '');
+      if (!tenantId || !truckId || !quoteId) {
+        res.status(400).json({ error: 'Missing quote.' });
+        return;
+      }
+      await requireQuoteUser(req, tenantId);
+      const existing = await findRequest(tenantId, truckId);
+      const quotes = asReplies(existing?.data()?.quotes);
+      if (!existing || !quotes.some((quote) => quote.id === quoteId)) {
+        res.status(404).json({ error: 'That quote is not on this truck.' });
+        return;
+      }
+      const carriers = await loadFreightCarriers(tenantId);
+      if (carriers.length === 0) {
+        res.status(400).json({
+          error: 'Add carrier and broker emails in Settings → Nursery before using a rate.'
+        });
+        return;
+      }
+      const chosen = quotes.find((quote) => quote.id === quoteId);
+      const now = new Date().toISOString();
+      await existing.ref.set({ chosenQuoteId: quoteId, updatedAt: now }, { merge: true });
+      const url = `${originFrom(req)}/quote/${existing.id}#book`;
+      try {
+        const mail = freightAcceptanceEmail({
+          nurseryName: String(existing.data()?.nurseryName || 'Nursery'),
+          truckName: String(existing.data()?.truckName || 'Truck'),
+          loadingDate: String(existing.data()?.loadingDate || ''),
+          carrierName: chosen?.carrierName || 'the carrier',
+          amount: chosen?.amount || 0,
+          url
+        });
+        const html = mail.text
+          .split('\n\n')
+          .map((part) =>
+            part === url
+              ? `<p><a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`
+              : `<p>${escapeHtml(part)}</p>`
+          )
+          .join('');
+        await sendTenantInvoiceEmail({
+          tenantId,
+          to: carriers[0].email,
+          cc: carriers.slice(1).map((carrier) => carrier.email),
+          subject: mail.subject,
+          text: mail.text,
+          html,
+          fromNameOverride: String(existing.data()?.nurseryName || 'Nursery')
+        });
+        await existing.ref.set(
+          {
+            acceptanceEmailedAt: now,
+            acceptanceEmailedTo: carriers.map((carrier) => carrier.email)
+          },
+          { merge: true }
+        );
+      } catch (err) {
+        const saved = await existing.ref.get();
+        res.status(502).json({
+          ...publicPayload(existing.id, saved.data() || {}, url.replace(/#book$/, '')),
+          emailError: (err as Error).message || 'The rate was saved, but the email could not be sent.'
+        });
+        return;
+      }
+      const saved = await existing.ref.get();
+      res.json(publicPayload(existing.id, saved.data() || {}, url.replace(/#book$/, '')));
+    } catch (err) {
+      if (sendAuthError(res, err)) return;
+      res.status(500).json({ error: (err as Error).message || 'Could not choose that quote.' });
+    }
+  });
+
+  app.get('/api/freight/carriers', async (req, res) => {
+    try {
+      const tenantId = String(req.query.tenantId || '');
+      if (!tenantId) {
+        res.status(400).json({ error: 'Missing nursery.' });
+        return;
+      }
+      await requireQuoteUser(req, tenantId);
+      res.json({ carriers: await loadFreightCarriers(tenantId) });
+    } catch (err) {
+      if (sendAuthError(res, err)) return;
+      res.status(500).json({ error: (err as Error).message || 'Could not load carrier emails.' });
+    }
+  });
+
+  app.put('/api/freight/carriers', async (req, res) => {
+    try {
+      const tenantId = String(req.body?.tenantId || '');
+      if (!tenantId) {
+        res.status(400).json({ error: 'Missing nursery.' });
+        return;
+      }
+      await requireQuoteUser(req, tenantId);
+      const parsed = freightCarrierDrafts(req.body?.carriers);
+      if ('error' in parsed) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      await carriersRef(tenantId).set(
+        { carriers: parsed.carriers, updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+      res.json({ carriers: parsed.carriers });
+    } catch (err) {
+      if (sendAuthError(res, err)) return;
+      res.status(500).json({ error: (err as Error).message || 'Could not save carrier emails.' });
+    }
+  });
+
+  app.get('/api/freight/eta', async (req, res) => {
+    try {
+      const tenantId = String(req.query.tenantId || '');
+      const truckId = String(req.query.truckId || '');
+      if (!tenantId || !truckId) {
+        res.status(400).json({ error: 'Missing truck.' });
+        return;
+      }
+      await requireTenantMember(req, tenantId);
+      const existing = await findRequest(tenantId, truckId);
+      const data = existing?.data() || {};
+      const chosen = asReplies(data.quotes).find((quote) => quote.id === String(data.chosenQuoteId || ''));
+      if (!chosen?.bookedAt || !isQuoteDate(chosen.etaDate) || !isQuoteTime(chosen.etaTime)) {
+        res.json({ eta: null });
+        return;
+      }
+      res.json({
+        eta: {
+          carrierName: chosen.carrierName,
+          pickupDate: chosen.pickupDate,
+          pickupTime: chosen.pickupTime,
+          etaDate: chosen.etaDate,
+          etaTime: chosen.etaTime
+        }
+      });
+    } catch (err) {
+      if (sendAuthError(res, err)) return;
+      res.status(500).json({ error: (err as Error).message || 'Could not load the truck ETA.' });
+    }
+  });
+
+  app.get('/quote/:token', async (req, res) => {
+    try {
+      const token = String(req.params.token || '');
+      const found = await findQuoteByToken(token);
+      if (!found) {
+        res.status(404).type('html').send('<p>This quote link is not active.</p>');
+        return;
+      }
+      const data = found.data() || {};
+      res.type('html').send(
+        quotePage({
+          token,
+          nurseryName: String(data.nurseryName || 'Nursery'),
+          truckName: String(data.truckName || 'Truck'),
+          truckType: String(data.truckType || ''),
+          loadingDate: String(data.loadingDate || ''),
+          commodity: freightCommodity(data.commodity),
+          treeTarp: needsTreeTarp(data.commodity, data.treeTarp),
+          pickups: publicPayload(token, data, '').pickups,
+          stops: Array.isArray(data.stops) ? (data.stops as FreightQuoteStop[]) : [],
+          totalWeightLbs: Number(data.totalWeightLbs) || 0,
+          chosen: asReplies(data.quotes).find((quote) => quote.id === String(data.chosenQuoteId || '')) || null,
+          sent: req.query.sent === '1',
+          booked: req.query.booked === '1'
+        })
+      );
+    } catch (err) {
+      res.status(500).type('html').send('<p>This quote link could not be opened.</p>');
+    }
+  });
+
+  app.post('/quote/:token', async (req, res) => {
+    const token = String(req.params.token || '');
+    try {
+      const found = await findQuoteByToken(token);
+      if (!found) {
+        res.status(404).type('html').send('<p>This quote link is not active.</p>');
+        return;
+      }
+      const data = found.data() || {};
+      const page = (error?: string) =>
+        quotePage({
+          token,
+          nurseryName: String(data.nurseryName || 'Nursery'),
+          truckName: String(data.truckName || 'Truck'),
+          truckType: String(data.truckType || ''),
+          loadingDate: String(data.loadingDate || ''),
+          commodity: freightCommodity(data.commodity),
+          treeTarp: needsTreeTarp(data.commodity, data.treeTarp),
+          pickups: publicPayload(token, data, '').pickups,
+          stops: Array.isArray(data.stops) ? (data.stops as FreightQuoteStop[]) : [],
+          totalWeightLbs: Number(data.totalWeightLbs) || 0,
+          chosen: asReplies(data.quotes).find((quote) => quote.id === String(data.chosenQuoteId || '')) || null,
+          error
+        });
+      if (!allowSubmit(token)) {
+        res.status(429).type('html').send(page('Too many quotes on this link. Try again later.'));
+        return;
+      }
+      const carrierName = String(req.body?.carrierName || '').trim().slice(0, 80);
+      const pickupDate = String(data.loadingDate || '').trim();
+      const pickupTime = String(req.body?.pickupTime || '').trim();
+      const deliveryDate = String(req.body?.deliveryDate || '').trim();
+      const deliveryTime = String(req.body?.deliveryTime || '').trim();
+      const note = String(req.body?.note || '').trim().slice(0, 240);
+      const amount = Number(String(req.body?.amount || '').replace(/[$,]/g, ''));
+      if (
+        !carrierName ||
+        !isQuoteDate(pickupDate) ||
+        !isQuoteTime(pickupTime) ||
+        !isQuoteDate(deliveryDate) ||
+        !isQuoteTime(deliveryTime) ||
+        !Number.isFinite(amount) ||
+        amount <= 0 ||
+        amount > 1000000
+      ) {
+        res.status(400).type('html').send(page('Enter the carrier, a rate, a pickup time, and a delivery day and time.'));
+        return;
+      }
+      const quotes = asReplies(data.quotes);
+      quotes.push({
+        id: `q_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+        carrierName,
+        amount: Math.round(amount * 100) / 100,
+        pickupWindow: '',
+        pickupDate,
+        pickupTime,
+        deliveryDate,
+        deliveryTime,
+        note,
+        submittedAt: new Date().toISOString(),
+        bookedAt: '',
+        etaDate: '',
+        etaTime: ''
+      });
+      await found.ref.set({ quotes, updatedAt: new Date().toISOString() }, { merge: true });
+      res.redirect(`/quote/${encodeURIComponent(token)}?sent=1`);
+    } catch {
+      res.status(500).type('html').send('<p>The quote could not be saved.</p>');
+    }
+  });
+
+  app.post('/quote/:token/book', async (req, res) => {
+    const token = String(req.params.token || '');
+    try {
+      const found = await findQuoteByToken(token);
+      if (!found) {
+        res.status(404).type('html').send('<p>This quote link is not active.</p>');
+        return;
+      }
+      const data = found.data() || {};
+      const quotes = asReplies(data.quotes);
+      const chosenId = String(data.chosenQuoteId || '');
+      const chosen = quotes.find((quote) => quote.id === chosenId);
+      const pickupTime = String(req.body?.pickupTime || '').trim();
+      const etaDate = String(req.body?.etaDate || '').trim();
+      const etaTime = String(req.body?.etaTime || '').trim();
+      if (!chosen || !isQuoteTime(pickupTime) || !isQuoteDate(etaDate) || !isQuoteTime(etaTime)) {
+        res.status(400).type('html').send('<p>Enter the pickup time and the ETA day and time.</p>');
+        return;
+      }
+      const next = quotes.map((quote) =>
+        quote.id === chosen.id
+          ? { ...quote, bookedAt: new Date().toISOString(), pickupTime, etaDate, etaTime }
+          : quote
+      );
+      await found.ref.set({ quotes: next, updatedAt: new Date().toISOString() }, { merge: true });
+      res.redirect(`/quote/${encodeURIComponent(token)}?booked=1`);
+    } catch {
+      res.status(500).type('html').send('<p>The booking could not be saved.</p>');
+    }
+  });
+}
+
+async function findQuoteByToken(token: string) {
+  if (!token || token.length < 8 || !isFirebaseAdminConfigured()) return null;
+  const db = getAdminDb();
+  const pointer = await db.doc(`freightQuoteTokens/${token}`).get();
+  const tenantId = String(pointer.data()?.tenantId || '');
+  if (!pointer.exists || !tenantId) return null;
+  const doc = await db.doc(`tenants/${tenantId}/freightQuotes/${token}`).get();
+  return doc.exists ? doc : null;
+}

@@ -49,6 +49,7 @@ import { AppLocale, useRoleLabel, useT } from '../lib/i18n';
 import { PushNotificationPanel } from './PushNotificationPanel';
 import { TruckTypesPanel } from './TruckTypesPanel';
 import { RestoreBinPanel } from './RestoreBinPanel';
+import { FreightCarrierSettings } from './FreightCarrierSettings';
 
 interface TeamManagerProps {
   tenant: Tenant;
@@ -856,6 +857,8 @@ export function TeamManager({
               {savingRemittance ? t('common.pleaseWait') : t('teamExtra.remittanceSave')}
             </button>
           </div>
+
+          <FreightCarrierSettings tenantId={tenant.id} />
 
           {onOpenWeights && (
             <div className="rounded-xl border border-slate-200 bg-white px-3 py-3">

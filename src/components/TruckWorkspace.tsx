@@ -15,6 +15,7 @@ import {
 } from '../lib/db';
 import { capacitiesByTruckType, getTruckWeightCapacity, calculateWeightPercentage, getCapacitySeverity } from '../lib/capacity';
 import { orderRefLabel } from '../lib/orderLabels';
+import { FreightQuotePanel } from './FreightQuotePanel';
 import { DEFAULT_TRUCK_TYPES, subscribeToTruckTypes, type TruckTypeEntry } from '../lib/truckTypes';
 import { notifyPushEvent } from '../lib/pushNotifications';
 import { 
@@ -1226,6 +1227,22 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {tenantId && (permissions.canManageTeam || permissions.canViewTrucks) && (
+        <FreightQuotePanel
+          tenantId={tenantId}
+          truckId={truck.id}
+          truckType={truck.truckType || ''}
+          nurseryAddress={nurseryAddress}
+          ready={Boolean(truck.loadingDate) && truckOrders.length > 0}
+          blockedReason={
+            !truck.loadingDate
+              ? 'Set a loading date on this truck first.'
+              : 'Add delivery stops before requesting quotes.'
+          }
+          canManage={permissions.canManageTeam}
+        />
       )}
 
       {/* Active Work Area */}

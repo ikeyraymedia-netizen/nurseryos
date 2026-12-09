@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightRepNotice, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, quoteWeightLabel, salesRepsForTruck, totalStopWeight } from './freightQuote.ts';
+import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightRejectionEmail, freightRejectionReason, freightRepNotice, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, quoteWeightLabel, salesRepsForTruck, totalStopWeight } from './freightQuote.ts';
 
 test('city and state come from the last address line', () => {
   assert.equal(cityState('11428 US 165\nForest Hill, LA 71430'), 'Forest Hill, LA');
@@ -143,6 +143,20 @@ test('using a rate writes the booking email', () => {
   assert.match(mail.text, /\$1,850\.00/);
   assert.match(mail.text, /pickup time/i);
   assert.match(mail.text, /#book/);
+});
+
+test('rejecting a quote writes the carrier email with the reason', () => {
+  assert.equal(freightRejectionReason('  Rate is too high.  '), 'Rate is too high.');
+  assert.equal(freightRejectionReason('   '), '');
+  const mail = freightRejectionEmail({
+    nurseryName: 'Bayou State Plant Co',
+    truckName: 'Green Trade / Creech',
+    carrierName: 'Cajun Freight',
+    reason: 'Rate is too high.'
+  });
+  assert.equal(mail.subject, 'We cannot use this truck — Green Trade / Creech');
+  assert.match(mail.text, /Bayou State Plant Co cannot use the truck quoted by Cajun Freight/);
+  assert.match(mail.text, /Reason: Rate is too high\./);
 });
 
 test('a quote or booking alerts the truck sales rep, and the nursery managers when no rep matches', () => {

@@ -121,6 +121,8 @@ export const FreightQuotePanel: React.FC<{
   >([]);
   const [pickupTime, setPickupTime] = useState('');
   const [pendingReset, setPendingReset] = useState<'' | 'choice' | 'quotes'>('');
+  const [rejectingId, setRejectingId] = useState('');
+  const [rejectReason, setRejectReason] = useState('');
   const [quoteMeta, setQuoteMeta] = useState<{
     to: string[];
     nurseryName: string;
@@ -403,6 +405,34 @@ export const FreightQuotePanel: React.FC<{
     }
   };
 
+  const reject = async (quoteId: string) => {
+    const reason = rejectReason.trim();
+    if (!reason) {
+      setError('Enter why this truck is rejected.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/api/freight/quotes/reject', {
+        method: 'POST',
+        headers: await authHeaders(),
+        body: JSON.stringify({ tenantId, truckId, quoteId, reason })
+      });
+      const data = await res.json();
+      if (data?.token) setRequest(data);
+      if (!res.ok || data?.emailError) {
+        throw new Error(data?.emailError || data?.error || 'Could not email the carrier.');
+      }
+      setRejectingId('');
+      setRejectReason('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not reject that quote.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const chosen = request?.quotes.find((quote) => quote.id === request.chosenQuoteId);
   const summary = chosen?.bookedAt
     ? `Booked · Pickup ETA ${pickupEtaLabel(chosen.pickupDate, chosen.pickupTime)}`
@@ -576,13 +606,22 @@ export const FreightQuotePanel: React.FC<{
                     <p className="text-xs text-gray-500">
                       {quote.bookedAt
                         ? `Booked · Pickup ETA ${pickupEtaLabel(quote.pickupDate, quote.pickupTime)}`
-                        : quote.pickupDate
-                          ? `Pickup ${formatQuoteDay(quote.pickupDate)} ${formatQuoteTime(quote.pickupTime)} · Delivery ${formatQuoteDay(quote.deliveryDate)} ${formatQuoteTime(quote.deliveryTime)}`
-                          : quote.pickupWindow}
+                        : quote.rejectedAt
+                          ? 'Rejected'
+                          : quote.pickupDate
+                            ? `Pickup ${formatQuoteDay(quote.pickupDate)} ${formatQuoteTime(quote.pickupTime)} · Delivery ${formatQuoteDay(quote.deliveryDate)} ${formatQuoteTime(quote.deliveryTime)}`
+                            : quote.pickupWindow}
                       {quote.note ? ` · ${quote.note}` : ''}
                     </p>
+                    {quote.rejectedAt && quote.rejectedReason ? (
+                      <p className="mt-1 text-xs font-semibold text-red-800">{quote.rejectedReason}</p>
+                    ) : null}
                   </div>
-                  {quote.id === request.chosenQuoteId ? (
+                  {quote.rejectedAt ? (
+                    <span className="text-xs font-bold text-red-700">
+                      {quote.email ? `Emailed ${quote.email}` : 'Rejected'}
+                    </span>
+                  ) : quote.id === request.chosenQuoteId ? (
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-bold text-emerald-700">Using this rate</span>
                       <button
@@ -593,16 +632,83 @@ export const FreightQuotePanel: React.FC<{
                       >
                         Undo
                       </button>
+                      {!quote.bookedAt && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setError('');
+                            setRejectReason('');
+                            setRejectingId(quote.id);
+                          }}
+                          className="rounded-lg border border-red-200 px-2 py-1 text-xs font-bold text-red-800 disabled:opacity-50"
+                        >
+                          Reject
+                        </button>
+                      )}
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => choose(quote.id)}
-                      className="rounded-lg bg-ink-50 px-2 py-1 text-xs font-bold text-ink-800"
-                    >
-                      Use this rate
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => choose(quote.id)}
+                        className="rounded-lg bg-ink-50 px-2 py-1 text-xs font-bold text-ink-800"
+                      >
+                        Use this rate
+                      </button>
+                      {!quote.bookedAt && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setError('');
+                            setRejectReason('');
+                            setRejectingId(quote.id);
+                          }}
+                          className="rounded-lg border border-red-200 px-2 py-1 text-xs font-bold text-red-800 disabled:opacity-50"
+                        >
+                          Reject
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {rejectingId === quote.id && (
+                    <div className="mt-2 basis-full rounded-xl border border-red-200 bg-red-50 px-3 py-2">
+                      <label className="text-xs font-bold text-red-950" htmlFor={`reject-${quote.id}`}>
+                        Why is this truck rejected?
+                      </label>
+                      <textarea
+                        id={`reject-${quote.id}`}
+                        value={rejectReason}
+                        onChange={(event) => setRejectReason(event.target.value)}
+                        maxLength={500}
+                        rows={3}
+                        className="mt-1 w-full rounded-lg border border-red-200 bg-white px-2 py-1.5 text-sm text-gray-900"
+                        placeholder="Rate is too high"
+                      />
+                      <div className="mt-2 flex justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setRejectingId('');
+                            setRejectReason('');
+                          }}
+                          className="rounded-lg px-2 py-1 text-xs font-bold text-gray-600"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || !rejectReason.trim()}
+                          onClick={() => reject(quote.id)}
+                          className="rounded-lg bg-red-800 px-2 py-1 text-xs font-bold text-white disabled:opacity-50"
+                        >
+                          Email carrier
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </li>
               ))}

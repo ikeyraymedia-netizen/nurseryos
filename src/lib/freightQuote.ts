@@ -59,6 +59,8 @@ export interface FreightQuoteReply {
   bookedAt: string;
   etaDate: string;
   etaTime: string;
+  rejectedAt: string;
+  rejectedReason: string;
 }
 
 /** What a carrier is allowed to see. Plant prices never belong here. */
@@ -417,6 +419,27 @@ export function freightRequestEmail(input: {
   ]
     .filter(Boolean)
     .join('\n\n');
+  return { subject, text };
+}
+
+export function freightRejectionReason(value: unknown): string {
+  return String(value || '')
+    .replace(/\u0000/g, '')
+    .trim()
+    .slice(0, 500);
+}
+
+export function freightRejectionEmail(input: {
+  nurseryName: string;
+  truckName: string;
+  carrierName: string;
+  reason: string;
+}): { subject: string; text: string } {
+  const subject = `We cannot use this truck — ${input.truckName}`;
+  const text = [
+    `${input.nurseryName} cannot use the truck quoted by ${input.carrierName}.`,
+    `Reason: ${input.reason}`
+  ].join('\n\n');
   return { subject, text };
 }
 

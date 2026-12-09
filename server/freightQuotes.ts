@@ -3,6 +3,8 @@ import express from 'express';
 import {
   FREIGHT_QUOTE_LINK,
   freightAcceptanceEmail,
+  freightRejectionEmail,
+  freightRejectionReason,
   freightRequestEmail,
   freightCarrierDrafts,
   freightCommodity,
@@ -122,7 +124,9 @@ function asReplies(value: unknown): FreightQuoteReply[] {
         submittedAt: String(quote.submittedAt || ''),
         bookedAt: String(quote.bookedAt || ''),
         etaDate: String(quote.etaDate || '').slice(0, 10),
-        etaTime: String(quote.etaTime || '').slice(0, 5)
+        etaTime: String(quote.etaTime || '').slice(0, 5),
+        rejectedAt: String(quote.rejectedAt || ''),
+        rejectedReason: freightRejectionReason(quote.rejectedReason)
       };
     })
     .filter((row): row is FreightQuoteReply => Boolean(row));
@@ -747,6 +751,10 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         return;
       }
       const chosen = quotes.find((quote) => quote.id === quoteId);
+      if (chosen?.rejectedAt) {
+        res.status(400).json({ error: 'That quote was rejected.' });
+        return;
+      }
       const now = new Date().toISOString();
       await existing.ref.set({ chosenQuoteId: quoteId, updatedAt: now }, { merge: true });
       const url = `${originFrom(req)}/quote/${existing.id}#book`;
@@ -789,6 +797,89 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
     } catch (err) {
       if (sendAuthError(res, err)) return;
       res.status(500).json({ error: (err as Error).message || 'Could not choose that quote.' });
+    }
+  });
+
+  app.post('/api/freight/quotes/reject', async (req, res) => {
+    try {
+      const tenantId = String(req.body?.tenantId || '');
+      const truckId = String(req.body?.truckId || '');
+      const quoteId = String(req.body?.quoteId || '');
+      const reason = freightRejectionReason(req.body?.reason);
+      if (!tenantId || !truckId || !quoteId) {
+        res.status(400).json({ error: 'Missing quote.' });
+        return;
+      }
+      if (!reason) {
+        res.status(400).json({ error: 'Enter why this truck is rejected.' });
+        return;
+      }
+      await requireQuoteUser(req, tenantId);
+      const existing = await findRequest(tenantId, truckId);
+      const quotes = asReplies(existing?.data()?.quotes);
+      const quote = quotes.find((row) => row.id === quoteId);
+      if (!existing || !quote) {
+        res.status(404).json({ error: 'That quote is not on this truck.' });
+        return;
+      }
+      if (quote.bookedAt) {
+        res.status(400).json({ error: 'This truck is already booked.' });
+        return;
+      }
+      if (quote.rejectedAt) {
+        res.status(400).json({ error: 'That quote was already rejected.' });
+        return;
+      }
+      if (!quote.email) {
+        res.status(400).json({ error: 'This carrier did not leave an email, so the rejection cannot be sent.' });
+        return;
+      }
+      const nurseryName = String(existing.data()?.nurseryName || 'Nursery');
+      const truckName = String(existing.data()?.truckName || 'Truck');
+      const mail = freightRejectionEmail({
+        nurseryName,
+        truckName,
+        carrierName: quote.carrierName,
+        reason
+      });
+      const url = `${originFrom(req)}/quote/${existing.id}`;
+      try {
+        await sendTenantInvoiceEmail({
+          tenantId,
+          to: quote.email,
+          subject: mail.subject,
+          text: mail.text,
+          html: `<div style="font-family:Arial,sans-serif;max-width:560px;color:#142126;">${mail.text
+            .split('\n\n')
+            .map((part) => `<p style="margin:0 0 12px;line-height:1.45;">${escapeHtml(part)}</p>`)
+            .join('')}</div>`,
+          fromNameOverride: nurseryName
+        });
+      } catch (err) {
+        res.status(502).json({
+          ...publicPayload(existing.id, existing.data() || {}, url),
+          emailError: (err as Error).message || 'The rejection email could not be sent.'
+        });
+        return;
+      }
+      const now = new Date().toISOString();
+      const next = quotes.map((row) =>
+        row.id === quote.id ? { ...row, rejectedAt: now, rejectedReason: reason } : row
+      );
+      const chosenQuoteId = String(existing.data()?.chosenQuoteId || '');
+      await existing.ref.set(
+        {
+          quotes: next,
+          ...(chosenQuoteId === quote.id ? { chosenQuoteId: null } : {}),
+          updatedAt: now
+        },
+        { merge: true }
+      );
+      const saved = await existing.ref.get();
+      res.json(publicPayload(existing.id, saved.data() || {}, url));
+    } catch (err) {
+      if (sendAuthError(res, err)) return;
+      res.status(500).json({ error: (err as Error).message || 'Could not reject that quote.' });
     }
   });
 
@@ -1002,7 +1093,9 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         submittedAt: new Date().toISOString(),
         bookedAt: '',
         etaDate: '',
-        etaTime: ''
+        etaTime: '',
+        rejectedAt: '',
+        rejectedReason: ''
       });
       await found.ref.set({ quotes, updatedAt: new Date().toISOString() }, { merge: true });
       const saved = quotes[quotes.length - 1];

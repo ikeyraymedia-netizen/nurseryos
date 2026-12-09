@@ -174,7 +174,7 @@ export function CustomersWorkspace({
   const [showMergeModal, setShowMergeModal] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const [workspaceView, setWorkspaceView] = useState<CustomersView>(() => {
-    if (!permissions.canManageStripe || typeof window === 'undefined') return 'customers';
+    if (!permissions.canViewStripeDashboard || typeof window === 'undefined') return 'customers';
     return new URLSearchParams(window.location.search).get('view') === 'payments'
       ? 'payments'
       : 'customers';
@@ -310,7 +310,7 @@ export function CustomersWorkspace({
   }
 
   useEffect(() => {
-    if (!openPaymentsRequest || !permissions.canManageStripe) return;
+    if (!openPaymentsRequest || !permissions.canViewStripeDashboard) return;
     showCustomersView('payments');
     // Settings asks for this screen; the request counter is the trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1918,7 +1918,7 @@ export function CustomersWorkspace({
                       <FileText className="h-3.5 w-3.5" />
                       {t('customers.invoices')}
                     </button>
-                    {permissions.canManageStripe && (
+                    {permissions.canViewStripeDashboard && (
                       <button
                         type="button"
                         onClick={() => showCustomersView('payments')}
@@ -1950,7 +1950,7 @@ export function CustomersWorkspace({
               </div>
             </div>
 
-            {workspaceView === 'payments' && permissions.canManageStripe && tenantId ? (
+            {workspaceView === 'payments' && permissions.canViewStripeDashboard && tenantId ? (
               <StripeDashboard tenantId={tenantId} embedded />
             ) : workspaceView === 'invoices' ? (
               <div className="space-y-4">

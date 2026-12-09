@@ -250,6 +250,7 @@ export function applyModuleGates(
     // Cost entry on the order workspace only needs the profit module.
     canEditCost: permissions.canEditCost && profit,
     canManageStripe: permissions.canManageStripe && payments,
+    canViewStripeDashboard: permissions.canViewStripeDashboard && payments,
     canCollectPayments: permissions.canCollectPayments && payments && invoicing,
     canUseQuickbooks:
       permissions.canUseQuickbooks &&

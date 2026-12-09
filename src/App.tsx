@@ -1653,7 +1653,7 @@ function NurseryApp({
           onTenantUpdated={onRefreshTenant}
           canManageStripe={permissions.canManageStripe}
           onOpenPayments={
-            permissions.canManageStripe
+            permissions.canViewStripeDashboard
               ? () => {
                   if (!leaveTruckBuilderIfNeeded()) return;
                   setShowTeamManager(false);

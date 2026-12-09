@@ -27,6 +27,8 @@ export interface AppPermissions {
   canEditCost: boolean;
   /** Connect / disconnect Stripe for the nursery (gated by payments module). */
   canManageStripe: boolean;
+  /** Stripe payments screen under Customers (owner and admin; gated by payments module). */
+  canViewStripeDashboard: boolean;
   /** Create invoice payment links via Stripe Connect (gated by payments + invoicing). */
   canCollectPayments: boolean;
   /** Push invoices/estimates to QuickBooks Online (gated by quickbooks + invoicing). */
@@ -170,6 +172,7 @@ export function getPermissionsForRole(role: MemberRole): AppPermissions {
         canViewProfit: true,
         canEditCost: true,
         canManageStripe: ownerOnly,
+        canViewStripeDashboard: true,
         canCollectPayments: ownerOnly,
         canUseQuickbooks: true,
         canEditWeights: true,
@@ -218,6 +221,7 @@ export function getPermissionsForRole(role: MemberRole): AppPermissions {
         canViewProfit: false,
         canEditCost: true,
         canManageStripe: false,
+        canViewStripeDashboard: false,
         canCollectPayments: false,
         canUseQuickbooks: false,
         canEditWeights: false,
@@ -265,6 +269,7 @@ export function getPermissionsForRole(role: MemberRole): AppPermissions {
         canViewProfit: true,
         canEditCost: true,
         canManageStripe: false,
+        canViewStripeDashboard: false,
         canCollectPayments: false,
         canUseQuickbooks: true,
         canEditWeights: false,
@@ -312,6 +317,7 @@ export function getPermissionsForRole(role: MemberRole): AppPermissions {
         canViewProfit: true,
         canEditCost: false,
         canManageStripe: false,
+        canViewStripeDashboard: false,
         canCollectPayments: false,
         canUseQuickbooks: true,
         canEditWeights: false,
@@ -359,6 +365,7 @@ export function getPermissionsForRole(role: MemberRole): AppPermissions {
         canViewProfit: false,
         canEditCost: false,
         canManageStripe: false,
+        canViewStripeDashboard: false,
         canCollectPayments: false,
         canUseQuickbooks: false,
         canEditWeights: false,
@@ -405,6 +412,7 @@ export function getPermissionsForRole(role: MemberRole): AppPermissions {
         canViewProfit: false,
         canEditCost: false,
         canManageStripe: false,
+        canViewStripeDashboard: false,
         canCollectPayments: false,
         canUseQuickbooks: false,
         canEditWeights: false,
@@ -451,6 +459,7 @@ export function getPermissionsForRole(role: MemberRole): AppPermissions {
         canViewProfit: false,
         canEditCost: false,
         canManageStripe: false,
+        canViewStripeDashboard: false,
         canCollectPayments: false,
         canUseQuickbooks: false,
         canEditWeights: false,

@@ -465,6 +465,15 @@ async function assertStripeOwner(tenantId: string, uid: string) {
   }
 }
 
+async function assertStripeDashboard(tenantId: string, uid: string) {
+  const roles = await getMemberRoles(tenantId, uid);
+  if (!hasAnyRole(roles, ['owner', 'admin'])) {
+    throw Object.assign(new Error('Only an owner or admin can open Stripe payments.'), {
+      status: 403
+    });
+  }
+}
+
 async function assertCanEmailInvoices(tenantId: string, uid: string) {
   const roles = await getMemberRoles(tenantId, uid);
   if (!hasAnyRole(roles, ['owner', 'admin', 'office', 'sales'])) {
@@ -1797,7 +1806,7 @@ export function registerStripeRoutes(app: Express) {
         res.status(400).json({ error: 'tenantId is required.' });
         return;
       }
-      await assertStripeOwner(tenantId, uid);
+      await assertStripeDashboard(tenantId, uid);
 
       let integration = await loadIntegration(tenantId);
       if (integration?.accountId && isStripeConfigured()) {
@@ -1855,7 +1864,7 @@ export function registerStripeRoutes(app: Express) {
 
   /**
    * Short-lived session for Stripe’s embedded dashboard (payments, refunds,
-   * disputes, payouts, balance, account, documents). Owner only.
+   * disputes, payouts, balance, account, documents). Owner or admin.
    */
   app.post('/api/stripe/account-session', (req, res) =>
     withAuth(req, res, async (uid) => {
@@ -1864,7 +1873,7 @@ export function registerStripeRoutes(app: Express) {
         res.status(400).json({ error: 'tenantId is required.' });
         return;
       }
-      await assertStripeOwner(tenantId, uid);
+      await assertStripeDashboard(tenantId, uid);
       const publishableKey = process.env.STRIPE_PUBLISHABLE_KEY?.trim() || '';
       if (!publishableKey) {
         throw Object.assign(

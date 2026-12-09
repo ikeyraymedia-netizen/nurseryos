@@ -118,16 +118,27 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
     if (!focusItemId) return;
     setActiveTab('checklist');
     setHighlightedItemId(focusItemId);
-    const timer = window.setTimeout(() => {
-      document.getElementById(`order-line-${focusItemId}`)?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center'
-      });
-    }, 60);
-    const clear = window.setTimeout(() => setHighlightedItemId((current) =>
-      current === focusItemId ? null : current
-    ), 2500);
+    let cancelled = false;
+    let attempts = 0;
+    let clear = 0;
+    const tryScroll = () => {
+      if (cancelled) return;
+      const el = document.getElementById(`order-line-${focusItemId}`);
+      if (!el) {
+        attempts += 1;
+        if (attempts < 24) window.setTimeout(tryScroll, 50);
+        return;
+      }
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      clear = window.setTimeout(
+        () =>
+          setHighlightedItemId((current) => (current === focusItemId ? null : current)),
+        2500
+      );
+    };
+    const timer = window.setTimeout(tryScroll, 0);
     return () => {
+      cancelled = true;
       window.clearTimeout(timer);
       window.clearTimeout(clear);
     };

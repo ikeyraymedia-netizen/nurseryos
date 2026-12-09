@@ -432,9 +432,11 @@ function NurseryApp({
   );
   const [openPaymentsRequest, setOpenPaymentsRequest] = useState(0);
   const selectedOrderIdRef = useRef(selectedOrderId);
+  const orderLineFocusRef = useRef(orderLineFocus);
   const selectedTruckIdRef = useRef(selectedTruckId);
   const activeTabRef = useRef(activeTab);
   selectedOrderIdRef.current = selectedOrderId;
+  orderLineFocusRef.current = orderLineFocus;
   selectedTruckIdRef.current = selectedTruckId;
   activeTabRef.current = activeTab;
 
@@ -949,9 +951,12 @@ function NurseryApp({
   }
 
   useEffect(() => {
-    if (hideLeftSidebar) {
-      mainPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    if (!hideLeftSidebar) return;
+    const focus = orderLineFocusRef.current;
+    // Opening a searched plant scrolls to that line. Scrolling the panel to the
+    // top at the same time leaves them on the order instead of the plant.
+    if (focus && focus.orderId === selectedOrderId) return;
+    mainPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [hideLeftSidebar, selectedTruckId, selectedOrderId, isEditingTruck]);
 
   if (loading) {

@@ -87,16 +87,28 @@ import {
   refreshVendorBillMelioPayment
 } from '../lib/melio';
 import {
+  fetchVendorBillQboApplications,
   pushBillPaymentToQuickbooks,
   pushVendorBillToQuickbooks,
   reviseVendorBillPayment
 } from '../lib/quickbooks';
+import { unsyncedVendorPayment } from '../lib/vendorPayment';
 import { QuickbooksSavingShield } from './QuickbooksSavingShield';
 import { logAuditEvent } from '../lib/audit';
 import { BankFeedPanel } from './BankFeedPanel';
+import { MelioTransactionsPanel } from './MelioTransactionsPanel';
 import { SourcingPanel } from './SourcingPanel';
 
-type PurchasingView = 'vendors' | 'orders' | 'bills' | 'feed' | 'sourcing';
+type PurchasingView = 'vendors' | 'orders' | 'bills' | 'feed' | 'sourcing' | 'melio';
+
+function paymentDayLabel(value: string): string {
+  const day = value.slice(0, 10);
+  const parsed =
+    /^\d{4}-\d{2}-\d{2}$/.test(day) && value.length === 10
+      ? new Date(`${day}T12:00:00`)
+      : new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString();
+}
 
 const VENDOR_TERM_PRESETS = [
   'COD',
@@ -286,6 +298,10 @@ export function PurchasingWorkspace({
   const [billLines, setBillLines] = useState<BillFormLine[]>([emptyBillLine()]);
   const [markingPaidBills, setMarkingPaidBills] = useState<VendorBill[] | null>(null);
   const [viewingPaymentBill, setViewingPaymentBill] = useState<VendorBill | null>(null);
+  const [qboBillPayments, setQboBillPayments] = useState<
+    Record<string, Array<{ date: string; amount: number; reference: string }>>
+  >({});
+  const [qboBillPaymentErrors, setQboBillPaymentErrors] = useState<Record<string, boolean>>({});
   const [selectedBillIds, setSelectedBillIds] = useState<string[]>([]);
   const [billListMode, setBillListMode] = useState<BillListMode>('due');
   const [billBalanceFilter, setBillBalanceFilter] = useState<BillBalanceFilter>('all');
@@ -330,6 +346,50 @@ export function PurchasingWorkspace({
   }, [tenantId, permissions.canPayVendorBillsMelio]);
 
   const canPayMelio = permissions.canPayVendorBillsMelio && melioReady;
+
+  const partialQboBillIds = useMemo(
+    () =>
+      bills
+        .filter(
+          (bill) =>
+            Boolean(bill.qboBillId) &&
+            billBalanceDue(bill) > 0.009 &&
+            (bill.amountPaid || 0) > 0.009
+        )
+        .map((bill) => bill.id)
+        .sort()
+        .join(','),
+    [bills]
+  );
+
+  useEffect(() => {
+    if (!tenantId || !permissions.canUseQuickbooks) return;
+    const ids = partialQboBillIds.split(',').filter(Boolean);
+    if (!ids.length) return;
+    let cancelled = false;
+    for (const billId of ids) {
+      void fetchVendorBillQboApplications(tenantId, billId)
+        .then((rows) => {
+          if (cancelled) return;
+          setQboBillPaymentErrors((prev) => ({ ...prev, [billId]: false }));
+          setQboBillPayments((prev) => ({ ...prev, [billId]: rows }));
+        })
+        .catch(() => {
+          if (!cancelled) setQboBillPaymentErrors((prev) => ({ ...prev, [billId]: true }));
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [partialQboBillIds, tenantId, permissions.canUseQuickbooks]);
+
+  function loadQboBillPayments(billId: string) {
+    if (!tenantId) return;
+    setQboBillPaymentErrors((prev) => ({ ...prev, [billId]: false }));
+    void fetchVendorBillQboApplications(tenantId, billId)
+      .then((rows) => setQboBillPayments((prev) => ({ ...prev, [billId]: rows })))
+      .catch(() => setQboBillPaymentErrors((prev) => ({ ...prev, [billId]: true })));
+  }
 
   const q = search.toLowerCase().trim();
 
@@ -1333,6 +1393,55 @@ export function PurchasingWorkspace({
                 })}
               </p>
             )}
+            {(() => {
+              const applied = qboBillPayments[bill.id];
+              const localPayments = (bill.paymentLog || []).filter((entry) => entry.amount > 0.009);
+              const unsynced = unsyncedVendorPayment(bill);
+              const showLocal = !applied?.length && localPayments.length > 0;
+              if (!applied?.length && !showLocal && unsynced <= 0.009 && !qboBillPaymentErrors[bill.id]) {
+                return null;
+              }
+              return (
+                <div className="mt-1.5 space-y-0.5">
+                  {applied && applied.length > 0 && (
+                    <>
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-sky-900">
+                        {t('purchasing.qbPaymentsOnBill')}
+                      </p>
+                      {applied.map((row, index) => (
+                        <p
+                          key={`${row.date}-${row.amount}-${index}`}
+                          className="text-[11px] font-semibold text-gray-800"
+                        >
+                          {t('purchasing.qbPaymentLine', {
+                            amount: money(row.amount),
+                            date: paymentDayLabel(row.date)
+                          })}
+                          {row.reference ? ` · ${row.reference}` : ''}
+                        </p>
+                      ))}
+                    </>
+                  )}
+                  {showLocal &&
+                    localPayments.map((entry) => (
+                      <p key={entry.id} className="text-[11px] font-semibold text-gray-800">
+                        {t('purchasing.qbPaymentLine', {
+                          amount: money(entry.amount),
+                          date: paymentDayLabel(entry.paidAt)
+                        })}
+                      </p>
+                    ))}
+                  {unsynced > 0.009 && (
+                    <p className="text-[11px] font-bold text-amber-800">
+                      {t('purchasing.qbPaymentGap', { amount: money(unsynced) })}
+                    </p>
+                  )}
+                  {qboBillPaymentErrors[bill.id] && (
+                    <p className="text-[11px] font-bold text-rose-700">{t('purchasing.qbPaymentsFailed')}</p>
+                  )}
+                </div>
+              );
+            })()}
             {bill.status === 'payment_pending' && (
               <p className="text-[11px] font-bold text-sky-800 mt-1">
                 {bill.melioPaymentId
@@ -1488,9 +1597,21 @@ export function PurchasingWorkspace({
               </button>
             )}
             {permissions.canUseQuickbooks &&
-              bill.status === 'paid' &&
               bill.qboBillId &&
-              !bill.qboBillPaymentId && (
+              (bill.amountPaid || 0) > 0.009 &&
+              !qboBillPayments[bill.id] && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => loadQboBillPayments(bill.id)}
+                  className="text-[10px] font-bold px-2.5 py-1.5 rounded-lg border border-sky-200 bg-white text-sky-900"
+                >
+                  {t('purchasing.showQbPayments')}
+                </button>
+              )}
+            {permissions.canUseQuickbooks &&
+              Boolean(bill.qboBillId) &&
+              unsyncedVendorPayment(bill) > 0.009 && (
                 <button
                   type="button"
                   disabled={busy}
@@ -1498,6 +1619,7 @@ export function PurchasingWorkspace({
                     void run(() =>
                       withQboSaving(async () => {
                         const result = await pushBillPaymentToQuickbooks({ tenantId, billId: bill.id });
+                        if (result.synced) loadQboBillPayments(bill.id);
                         setStatus(
                           !result.synced
                             ? t('purchasing.qbBillPaymentSyncFailed', { error: result.reason || '' })
@@ -1559,15 +1681,20 @@ export function PurchasingWorkspace({
           <div>
             <h2 className="text-base font-black text-slate-900 tracking-tight">{t('purchasing.title')}</h2>
             <p className="text-xs text-slate-500">{t('purchasing.subtitle')}</p>
+            <p className="text-xs text-slate-500">
+            </p>
           </div>
         </div>
         <div className="inline-flex rounded-xl border border-ink-200 overflow-hidden">
           {(
             [
-              ['orders', t('purchasing.pos'), ClipboardList],
               ['vendors', t('purchasing.vendors'), Building2],
               ['bills', t('purchasing.bills'), Receipt],
+              ...(permissions.canPayVendorBillsMelio
+                ? ([['melio', t('purchasing.melioTab'), CreditCard]] as const)
+                : []),
               ['sourcing', t('purchasing.sourcingTab'), Trees],
+              ['orders', t('purchasing.pos'), ClipboardList],
               ['feed', t('purchasing.feedTab'), CreditCard]
             ] as const
           )
@@ -1607,6 +1734,8 @@ export function PurchasingWorkspace({
                   ? t('purchasing.searchPos')
                   : view === 'feed'
                     ? t('purchasing.searchFeed')
+                    : view === 'melio'
+                      ? t('purchasing.searchMelio')
                     : view === 'sourcing'
                       ? t('purchasing.searchSourcing')
                       : t('purchasing.searchBills')
@@ -1624,6 +1753,10 @@ export function PurchasingWorkspace({
         <p className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-2">
           {status}
         </p>
+      )}
+
+      {view === 'melio' && permissions.canPayVendorBillsMelio && (
+        <MelioTransactionsPanel tenantId={tenantId} bills={bills} search={search} />
       )}
 
       {view === 'feed' && (
@@ -3196,8 +3329,14 @@ export function PurchasingWorkspace({
               if (qboErrors.length > 0) {
                 setStatus(t('purchasing.qbBillPaymentSyncFailed', { error: qboErrors[0] }));
               } else if (partialNote) {
+                const gap =
+                  qboSynced === 0 && qboAlready === 0
+                    ? ` ${t('purchasing.qbPaymentGap', { amount: money(paying) })}`
+                    : '';
                 setStatus(
-                  partialNote + (qboSynced > 0 ? ` ${t('purchasing.qbBillPaymentSynced')}` : '')
+                  partialNote +
+                    (qboSynced > 0 ? ` ${t('purchasing.qbBillPaymentSynced')}` : '') +
+                    gap
                 );
               } else if (targets.length > 1) {
                 setStatus(

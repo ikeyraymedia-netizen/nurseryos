@@ -276,6 +276,28 @@ export async function pushVendorBillToQuickbooks(params: {
   };
 }
 
+export async function fetchVendorBillQboApplications(
+  tenantId: string,
+  billId: string
+): Promise<Array<{ date: string; amount: number; reference: string }>> {
+  const res = await fetch(
+    `/api/quickbooks/bill-applications?tenantId=${encodeURIComponent(tenantId)}&billId=${encodeURIComponent(billId)}`,
+    { headers: await authHeaders() }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as any)?.error || 'Could not load QuickBooks payments.');
+  }
+  const rows = Array.isArray((data as any)?.applications) ? (data as any).applications : [];
+  return rows
+    .map((row: any) => ({
+      date: String(row?.date || '').slice(0, 10),
+      amount: Number(row?.amount) || 0,
+      reference: String(row?.reference || '')
+    }))
+    .filter((row: { amount: number }) => row.amount > 0.009);
+}
+
 /** Sync a paid NurseryOS vendor bill as a QuickBooks Bill Payment. */
 export async function pushBillPaymentToQuickbooks(params: {
   tenantId: string;

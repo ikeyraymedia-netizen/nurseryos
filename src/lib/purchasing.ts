@@ -450,13 +450,22 @@ export async function markVendorBillPaid(
     throw new Error('Enter the amount that was paid.');
   }
   const applied = applyManualInvoicePayment(bill.grandTotal || 0, billAmountPaid(bill), amount);
+  const paidAt = paidAtFromDateKey(payment?.paidDate);
+  const entry = {
+    id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    amount: applied.amountReceived,
+    paidAt,
+    method: payment?.method,
+    reference: payment?.reference?.trim() || undefined
+  };
   await updateVendorBill({
     ...bill,
     status: applied.paymentStatus === 'paid' ? 'paid' : 'unpaid',
     amountPaid: applied.stripePaidAmountCents / 100,
-    paidAt: paidAtFromDateKey(payment?.paidDate),
+    paidAt,
     paymentMethod: payment?.method,
-    paymentReference: payment?.reference?.trim() || undefined
+    paymentReference: payment?.reference?.trim() || undefined,
+    paymentLog: [...(bill.paymentLog || []), entry]
   });
 
   try {

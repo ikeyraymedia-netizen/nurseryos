@@ -3,8 +3,14 @@ import test from 'node:test';
 import {
   distributePaymentTotal,
   rebuildBillPaymentLines,
+  unsyncedVendorPayment,
   vendorBillPaymentPatch
 } from './vendorPayment.ts';
+
+test('unsynced vendor cash is what QuickBooks has not received', () => {
+  assert.equal(unsyncedVendorPayment({ amountPaid: 100000, qboSyncedPaymentAmount: 80000 }), 20000);
+  assert.equal(unsyncedVendorPayment({ amountPaid: 80000, qboSyncedPaymentAmount: 80000 }), 0);
+});
 
 test('a lower check total keeps each bill share', () => {
   assert.deepEqual(distributePaymentTotal([100, 50], 75), [50, 25]);

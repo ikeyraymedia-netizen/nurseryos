@@ -2881,12 +2881,17 @@ async function syncPaidVendorBillPaymentUnlocked(
     if (refNum) paymentBody.DocNumber = refNum;
   }
 
-  const created = await qboRequest<any>(
-    tenantId,
-    'POST',
-    '/billpayment?minorversion=65',
-    paymentBody
-  );
+  let created: any;
+  try {
+    created = await qboRequest<any>(tenantId, 'POST', '/billpayment?minorversion=65', paymentBody);
+  } catch (err) {
+    if (!paymentBody.DocNumber || !isDuplicateDocNumberError(err)) throw err;
+    const { DocNumber: _dropped, ...withoutDoc } = paymentBody;
+    created = await qboRequest<any>(tenantId, 'POST', '/billpayment?minorversion=65', {
+      ...withoutDoc,
+      PrivateNote: `${privateNote} · Ref ${refNum}`.slice(0, 4000)
+    });
+  }
   const paymentId = created?.BillPayment?.Id ? String(created.BillPayment.Id) : null;
   if (!paymentId) {
     throw new Error('QuickBooks did not return a bill payment id.');
@@ -2906,6 +2911,56 @@ async function syncPaidVendorBillPaymentUnlocked(
   );
 
   return { synced: true, qboBillPaymentId: paymentId };
+}
+
+/** Payments QuickBooks has already applied to this vendor bill, with the date and the amount on this bill. */
+export async function listVendorBillQboApplications(
+  tenantId: string,
+  billId: string
+): Promise<Array<{ date: string; amount: number; reference: string }>> {
+  if (!isFirebaseAdminConfigured()) return [];
+  let integration: QbIntegration | null = null;
+  try {
+    integration = await loadIntegration(tenantId);
+  } catch {
+    return [];
+  }
+  if (!integration?.realmId) return [];
+
+  const snap = await getAdminDb().doc(`tenants/${tenantId}/vendorBills/${billId}`).get();
+  const qboBillId = String(snap.data()?.qboBillId || '').trim();
+  if (!qboBillId) return [];
+  const qboBill = await getQboTxn(tenantId, 'bill', qboBillId);
+  const links = Array.isArray(qboBill?.LinkedTxn) ? qboBill.LinkedTxn : [];
+  const rows: Array<{ date: string; amount: number; reference: string }> = [];
+  for (const link of links) {
+    const type = String(link?.TxnType || '');
+    const txnId = String(link?.TxnId || '').trim();
+    if (!txnId || !type.startsWith('BillPayment')) continue;
+    const res = await qboRequest<any>(
+      tenantId,
+      'GET',
+      `/billpayment/${encodeURIComponent(txnId)}?minorversion=65`
+    );
+    const payment = res?.BillPayment;
+    if (!payment) continue;
+    let amount = 0;
+    for (const line of Array.isArray(payment.Line) ? payment.Line : []) {
+      const onThisBill = (line?.LinkedTxn || []).some(
+        (lt: any) => lt?.TxnType === 'Bill' && String(lt.TxnId) === qboBillId
+      );
+      if (onThisBill) amount += Number(line?.Amount) || 0;
+    }
+    amount = Math.round(amount * 100) / 100;
+    if (amount <= 0.009) continue;
+    rows.push({
+      date: String(payment.TxnDate || '').slice(0, 10),
+      amount,
+      reference: String(payment.DocNumber || '').trim()
+    });
+  }
+  rows.sort((a, b) => a.date.localeCompare(b.date) || a.amount - b.amount);
+  return rows;
 }
 
 /**
@@ -4020,6 +4075,21 @@ export function registerQuickbooksRoutes(app: Express) {
         companyName: result.companyName,
         openUrl: result.openUrl
       });
+    })
+  );
+
+  /** Payments already applied to one vendor bill in QuickBooks. */
+  app.get('/api/quickbooks/bill-applications', (req, res) =>
+    withAuth(req, res, async (uid) => {
+      const tenantId = String(req.query.tenantId || '');
+      const billId = String(req.query.billId || '');
+      if (!tenantId || !billId) {
+        res.status(400).json({ error: 'tenantId and billId are required.' });
+        return;
+      }
+      await assertCanPushInvoice(tenantId, uid);
+      const applications = await listVendorBillQboApplications(tenantId, billId);
+      res.json({ applications });
     })
   );
 

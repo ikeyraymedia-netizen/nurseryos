@@ -618,6 +618,14 @@ export interface VendorBill {
   grandTotal: number;
   /** Dollars paid so far. A partial payment leaves the bill unpaid for the rest. */
   amountPaid?: number;
+  /** Each payment recorded in NurseryOS, newest last. */
+  paymentLog?: Array<{
+    id: string;
+    amount: number;
+    paidAt: string;
+    method?: PaymentMethod;
+    reference?: string;
+  }>;
   /** Dollars of amountPaid already sent to QuickBooks as bill payments. */
   qboSyncedPaymentAmount?: number;
   /** Scanned invoice image/PDF in Firebase Storage. */

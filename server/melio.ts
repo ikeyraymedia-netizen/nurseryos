@@ -14,6 +14,7 @@ import {
   requireMelioSonarToken
 } from './melioCompliance';
 import { legacyMelioWebhookSecret, verifyMelioWebhook } from './melioWebhook';
+import { melioPaymentFromApi } from '../src/lib/melioTransactions';
 
 interface MelioIntegration {
   provider: 'melio';
@@ -1282,6 +1283,51 @@ export function registerMelioRoutes(app: Express) {
         last4: last4 || null,
         provider: 'melio'
       });
+    })
+  );
+
+  /** Newest Melio payments for this nursery, so Purchasing can list them. */
+  app.get('/api/melio/payments', (req, res) =>
+    withAuth(req, res, async (uid) => {
+      const tenantId = tenantIdFrom(req);
+      if (!tenantId) {
+        res.status(400).json({ error: 'tenantId is required.' });
+        return;
+      }
+      await assertCanPayVendorBills(tenantId, uid);
+      const integration = await loadIntegration(tenantId);
+      if (!integration?.entityId) {
+        res.json({ connected: false, payments: [] });
+        return;
+      }
+
+      const payments = [];
+      let startingAfter = '';
+      try {
+        for (let page = 0; page < 4; page++) {
+          const query = new URLSearchParams({ limit: '50' });
+          if (startingAfter) query.set('startingAfter', startingAfter);
+          const json = await melioFetch<any>(`/payments?${query.toString()}`, {
+            entityId: integration.entityId
+          });
+          const data = Array.isArray(json?.data) ? json.data : [];
+          for (const row of data) {
+            const mapped = melioPaymentFromApi(row);
+            if (mapped) payments.push(mapped);
+          }
+          if (!json?.hasMore || data.length === 0) break;
+          startingAfter = String(data[data.length - 1]?.id || '').trim();
+          if (!startingAfter) break;
+        }
+        res.json({ connected: true, payments });
+      } catch (err: any) {
+        console.error('[melio] payment list failed', err?.message || err);
+        res.json({
+          connected: true,
+          payments,
+          error: 'The full Melio list could not be loaded.'
+        });
+      }
     })
   );
 

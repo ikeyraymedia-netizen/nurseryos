@@ -28,6 +28,16 @@ export function distributePaymentTotal(current: number[], total: number): number
   return scaled;
 }
 
+/** Cash recorded on the bill that has not been sent to QuickBooks yet. */
+export function unsyncedVendorPayment(bill: {
+  amountPaid?: number;
+  qboSyncedPaymentAmount?: number;
+}): number {
+  const paid = roundPaymentMoney(Math.max(0, Number(bill.amountPaid) || 0));
+  const synced = roundPaymentMoney(Math.max(0, Number(bill.qboSyncedPaymentAmount) || 0));
+  return roundPaymentMoney(Math.max(0, paid - synced));
+}
+
 /** What a saved vendor payment should write back onto one bill. */
 export function vendorBillPaymentPatch(
   grandTotal: number,

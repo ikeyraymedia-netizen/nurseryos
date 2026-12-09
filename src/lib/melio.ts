@@ -216,6 +216,27 @@ export function payVendorBillMelio(params: {
   }>('/api/melio/pay-bill', params);
 }
 
+export async function fetchMelioPayments(tenantId: string): Promise<{
+  connected: boolean;
+  payments: import('./melioTransactions').MelioTransaction[];
+  error?: string;
+}> {
+  const res = await fetch(`/api/melio/payments?tenantId=${encodeURIComponent(tenantId)}`, {
+    headers: await authHeaders()
+  });
+  if (!res.ok) throw new Error(await readApiError(res));
+  const data = (await res.json()) as {
+    connected?: boolean;
+    payments?: import('./melioTransactions').MelioTransaction[];
+    error?: string;
+  };
+  return {
+    connected: Boolean(data.connected),
+    payments: Array.isArray(data.payments) ? data.payments : [],
+    error: data.error
+  };
+}
+
 export function refreshVendorBillMelioPayment(params: { tenantId: string; billId: string }) {
   return postJson<{ paymentId: string; status: string | null; provider: 'melio' }>(
     '/api/melio/refresh-bill',

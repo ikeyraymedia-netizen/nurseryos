@@ -62,6 +62,7 @@ import { useT } from '../lib/i18n';
 import { usePlantDisplay } from '../lib/usePlantDisplay';
 import { notifyPushEvent } from '../lib/pushNotifications';
 import { parseDateKey, toDateKey } from '../lib/dates';
+import { linesWithPulledLast } from '../lib/orderLineOrder';
 
 interface LoaderWorkspaceProps {
   order: CustomerOrder;
@@ -79,6 +80,9 @@ interface LoaderWorkspaceProps {
   /** Seller console: Called in toggle beside Pulled and Loaded. */
   showCalledIn?: boolean;
   onOpenDirectShipTruck?: (truckId: string) => void;
+  /** Scroll the checklist to this line after a plant search. */
+  focusItemId?: string | null;
+  focusNonce?: number;
 }
 
 export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
@@ -95,17 +99,39 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
   cardFeePercent = null,
   cardFeePilot = false,
   showCalledIn = false,
-  onOpenDirectShipTruck
+  onOpenDirectShipTruck,
+  focusItemId = null,
+  focusNonce = 0
 }) => {
   const t = useT();
   const dp = usePlantDisplay();
   const salesRepOptions = useSalesRepOptions(tenantId);
   const [activeTab, setActiveTab] = useState<'checklist' | 'plaintext'>('checklist');
+  const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null);
+  const displayItems = useMemo(() => linesWithPulledLast(order.items), [order.items]);
   const [copied, setCopied] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [showLoadAllConfirm, setShowLoadAllConfirm] = useState(false);
   const [isInvoiceOpen, setIsInvoiceOpen] = useState(false);
   const [isBOLOpen, setIsBOLOpen] = useState(false);
+  useEffect(() => {
+    if (!focusItemId) return;
+    setActiveTab('checklist');
+    setHighlightedItemId(focusItemId);
+    const timer = window.setTimeout(() => {
+      document.getElementById(`order-line-${focusItemId}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center'
+      });
+    }, 60);
+    const clear = window.setTimeout(() => setHighlightedItemId((current) =>
+      current === focusItemId ? null : current
+    ), 2500);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(clear);
+    };
+  }, [focusItemId, focusNonce, order.id]);
   const standaloneBolTruck = useMemo(
     () => (canGenerateStandaloneBol(order) ? buildStandaloneBolTruck(order) : null),
     [order]
@@ -1123,7 +1149,7 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
                 No items extracted for this order.
               </div>
             ) : (
-              order.items.map((item) => {
+              displayItems.map((item) => {
                 const unitWeight = getContainerUnitWeight(item.containerSize);
                 const itemTotalWeight = unitWeight * item.quantity;
                 const isFullyLoaded = item.loadedQuantity === item.quantity;
@@ -1133,6 +1159,7 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
                 return (
                   <div
                     key={item.id}
+                    id={`order-line-${item.id}`}
                     onDragOver={(e) => {
                       if (!permissions.canEditOrders || !dragItemId) return;
                       e.preventDefault();
@@ -1146,6 +1173,8 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
                     }}
                     className={`border rounded-lg p-2 transition-all shadow-sm ${
                       dragItemId === item.id ? 'opacity-60 border-ink-400' : ''
+                    } ${
+                      highlightedItemId === item.id ? 'ring-2 ring-teal-500' : ''
                     } ${
                       isEditing
                         ? 'border-ink-600 bg-slate-50'

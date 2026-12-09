@@ -24,9 +24,12 @@ interface OrdersListProps {
   canDelete?: boolean;
   orderIdsNeedingInvoice?: Set<string>;
   onSelectOrder: (orderId: string) => void;
+  /** Open the order and scroll to this plant line. */
+  onSelectPlant?: (orderId: string, itemId: string) => void;
 }
 
 type PlantSearchHit = {
+  itemId: string;
   plantName: string;
   containerSize: string;
   quantity: number;
@@ -93,6 +96,7 @@ function lineHitsForQuery(items: PlantOrderItem[], q: string): PlantSearchHit[] 
     const vendorMatch = Boolean(vendorHay && vendorHay.includes(q));
 
     hits.push({
+      itemId: item.id,
       plantName: item.plantName,
       containerSize: item.containerSize,
       quantity: item.quantity,
@@ -113,7 +117,8 @@ export const OrdersList: React.FC<OrdersListProps> = ({
   selectedOrderId,
   canDelete = true,
   orderIdsNeedingInvoice,
-  onSelectOrder
+  onSelectOrder,
+  onSelectPlant
 }) => {
   const t = useT();
   const dp = usePlantDisplay();
@@ -370,10 +375,16 @@ export const OrdersList: React.FC<OrdersListProps> = ({
                             qty: matchedPlantQty
                           })}
                     </p>
-                    {plantHits.slice(0, 4).map((hit, idx) => (
-                      <p
-                        key={`${hit.plantName}-${hit.containerSize}-${idx}`}
-                        className="text-[11px] text-teal-950 leading-snug"
+                    {plantHits.map((hit) => (
+                      <button
+                        key={hit.itemId}
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (onSelectPlant) onSelectPlant(order.id, hit.itemId);
+                          else onSelectOrder(order.id);
+                        }}
+                        className="block w-full rounded-md px-1 py-0.5 text-left text-[11px] text-teal-950 leading-snug hover:bg-teal-100"
                       >
                         <span className="font-black font-mono">{hit.remaining}</span>
                         <span className="text-teal-800"> × {dp.size(hit.containerSize)} </span>
@@ -396,13 +407,8 @@ export const OrdersList: React.FC<OrdersListProps> = ({
                         {hit.internalNote ? (
                           <span className="text-purple-800"> · {hit.internalNote}</span>
                         ) : null}
-                      </p>
+                      </button>
                     ))}
-                    {plantHits.length > 4 ? (
-                      <p className="text-[10px] font-semibold text-teal-800">
-                        {t('orders.plantMatchMore', { n: plantHits.length - 4 })}
-                      </p>
-                    ) : null}
                   </div>
                 )}
 

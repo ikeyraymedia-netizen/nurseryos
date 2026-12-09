@@ -15,6 +15,7 @@ import {
 } from '../lib/db';
 import { capacitiesByTruckType, getTruckWeightCapacity, calculateWeightPercentage, getCapacitySeverity } from '../lib/capacity';
 import { orderRefLabel } from '../lib/orderLabels';
+import { linesWithPulledLast } from '../lib/orderLineOrder';
 import { FreightQuotePanel } from './FreightQuotePanel';
 import { DEFAULT_TRUCK_TYPES, subscribeToTruckTypes, type TruckTypeEntry } from '../lib/truckTypes';
 import { notifyPushEvent } from '../lib/pushNotifications';
@@ -1903,7 +1904,7 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
 
                       {/* Items checklist */}
                       <div className="divide-y divide-gray-100">
-                        {order.items.map((item) => {
+                        {linesWithPulledLast(order.items).map((item) => {
                           const isUpdating = updatingItemId === `${order.id}-${item.id}`;
                           const isUpdatingPulled = updatingItemId === `${order.id}-${item.id}-pulled`;
                           const isFullyLoaded = item.loadedQuantity >= item.quantity;

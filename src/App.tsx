@@ -419,6 +419,11 @@ function NurseryApp({
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(() =>
     readPersistedOrderId()
   );
+  const [orderLineFocus, setOrderLineFocus] = useState<{
+    orderId: string;
+    itemId: string;
+    nonce: number;
+  } | null>(null);
   const [selectedTruckId, setSelectedTruckId] = useState<string | null>(() =>
     readPersistedTruckId()
   );
@@ -1375,7 +1380,14 @@ function NurseryApp({
               canDelete={permissions.canDeleteOrders}
               orderIdsNeedingInvoice={orderIdsNeedingInvoice}
               onSelectOrder={(id) => {
+                setOrderLineFocus(null);
                 setSelectedOrderId(id);
+                setSelectedTruckId(null);
+                setIsEditingTruck(false);
+              }}
+              onSelectPlant={(orderId, itemId) => {
+                setOrderLineFocus({ orderId, itemId, nonce: Date.now() });
+                setSelectedOrderId(orderId);
                 setSelectedTruckId(null);
                 setIsEditingTruck(false);
               }}
@@ -1559,6 +1571,10 @@ function NurseryApp({
               cardFeePercent={tenant.cardFeePercent}
               cardFeePilot={cardFeePilotTenant(tenant) && permissions.canCollectPayments}
               showCalledIn={tenantCalledInEnabled(tenant)}
+              focusItemId={
+                orderLineFocus?.orderId === selectedOrder?.id ? orderLineFocus.itemId : null
+              }
+              focusNonce={orderLineFocus?.orderId === selectedOrder?.id ? orderLineFocus.nonce : 0}
               onOpenDirectShipTruck={(truckId) => {
                 setActiveTab('trucks');
                 setSelectedTruckId(truckId);

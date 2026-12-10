@@ -270,7 +270,18 @@ export function AuthGate({ children }: AuthGateProps) {
     }
 
     const nextTenant = await getTenant(nextProfile.activeTenantId);
-    const nextMember = await getTenantMembership(nextProfile.activeTenantId, nextUser.uid);
+    // A seller is not on the nursery team. That read is denied, which is not a
+    // failed share — fall through and open the live share when one exists.
+    let nextMember: TenantMember | null = null;
+    try {
+      nextMember = await getTenantMembership(nextProfile.activeTenantId, nextUser.uid);
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code !== 'permission-denied' && !code.endsWith('/permission-denied')) throw err;
+    }
     if (loadGen !== authLoadGenRef.current) return false;
 
     if (!nextTenant || !nextMember) {

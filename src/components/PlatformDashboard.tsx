@@ -835,6 +835,8 @@ export function PlatformDashboard({
               <p className="p-4 text-sm text-slate-400">Pick a nursery on the left to edit its package.</p>
             ) : (
               <div className="p-4 space-y-4 flex-1 flex flex-col">
+                {error && <p className="text-xs text-red-400 font-semibold">{error}</p>}
+                {message && <p className="text-xs text-ink-300 font-semibold">{message}</p>}
                 <div className="rounded-xl border border-amber-900/40 bg-amber-950/30 px-3 py-2.5">
                   <p className="text-xs font-bold text-amber-200">Activation</p>
                   <p className="text-[11px] text-amber-200/70 mt-0.5">
@@ -1088,9 +1090,6 @@ export function PlatformDashboard({
                     {resendingPassword ? 'Sending…' : 'Send set-password email'}
                   </button>
                 </div>
-
-                {error && <p className="text-xs text-red-400 font-semibold">{error}</p>}
-                {message && <p className="text-xs text-ink-300 font-semibold">{message}</p>}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
                   <button

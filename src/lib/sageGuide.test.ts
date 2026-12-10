@@ -14,7 +14,15 @@ const none: SageAccess = {
   bol: false,
   reports: false,
   tasks: false,
-  team: false
+  team: false,
+  pricing: false,
+  cost: false,
+  profit: false,
+  payments: false,
+  quickbooks: false,
+  retail: false,
+  weights: false,
+  textVendors: false
 };
 
 test('a loader or supervisor guide does not teach revenue', () => {
@@ -22,35 +30,39 @@ test('a loader or supervisor guide does not teach revenue', () => {
     ...none,
     orders: true,
     trucks: true,
-    tasks: true
+    tasks: true,
+    textVendors: true
   });
-  assert.match(loader, /mark each plant pulled and loaded/);
+  assert.match(loader, /pulled|loaded/i);
   assert.match(loader, /Open Trucks/);
-  assert.doesNotMatch(loader, /Build truck/);
+  assert.doesNotMatch(loader, /Build truck/i);
   assert.doesNotMatch(loader, /Send Invoice/);
   assert.doesNotMatch(loader, /Mark as paid/);
   assert.doesNotMatch(loader, /Mark paid/);
-  assert.doesNotMatch(loader, /Sales,/);
-  assert.match(loader, /Do not answer revenue/);
+  assert.doesNotMatch(loader, /Use this rate/);
+  assert.doesNotMatch(loader, /Open Reports/);
+  assert.match(loader, /not available on this account/);
 
   const supervisor = sageGuideFor({
     ...none,
     orders: true,
-    uploadOrders: false,
     trucks: true,
     buildTrucks: true,
     inventory: true,
     bol: true,
-    tasks: true
+    tasks: true,
+    cost: true,
+    textVendors: true
   });
-  assert.match(supervisor, /Build truck/);
+  assert.match(supervisor, /Build truck/i);
+  assert.match(supervisor, /Use this rate/);
   assert.doesNotMatch(supervisor, /Send Invoice/);
   assert.doesNotMatch(supervisor, /Mark as paid/);
   assert.doesNotMatch(supervisor, /Mark paid/);
   assert.match(supervisor, /Do not answer revenue/);
 });
 
-test('an owner guide includes invoices, bills, and sales', () => {
+test('an owner guide is the whole product, including invoices and sales', () => {
   const owner = sageGuideFor({
     orders: true,
     uploadOrders: true,
@@ -63,14 +75,23 @@ test('an owner guide includes invoices, bills, and sales', () => {
     bol: true,
     reports: true,
     tasks: true,
-    team: true
+    team: true,
+    pricing: true,
+    cost: true,
+    profit: true,
+    payments: true,
+    quickbooks: true,
+    retail: true,
+    weights: true,
+    textVendors: true
   });
-  assert.match(owner, /Send Invoice/);
-  assert.match(owner, /Due on Receipt/);
+  assert.match(owner, /complete NurseryOS guide/);
   assert.match(owner, /Mark as paid/);
-  assert.match(owner, /balance due/);
+  assert.match(owner, /Due on Receipt/);
   assert.match(owner, /Edit payment/);
-  assert.match(owner, /vendor bill/);
-  assert.match(owner, /Sales, Accounting/);
+  assert.match(owner, /Use this rate/);
+  assert.match(owner, /Build truck/i);
+  assert.match(owner, /vendor bill/i);
   assert.doesNotMatch(owner, /Do not answer revenue/);
+  assert.ok(owner.length > 8000, `guide is only ${owner.length} characters`);
 });

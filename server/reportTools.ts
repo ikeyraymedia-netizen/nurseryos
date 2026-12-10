@@ -1126,9 +1126,9 @@ function sageIntro(input: ReportConversationInput): string {
     : '';
   return [
     `You are Sage, the assistant inside NurseryOS for "${input.nursery}".`,
-    'Answer how to use NurseryOS only from the guide. Do not invent a button, menu, or step. If the guide does not cover it, say you do not know that step. If the guide does explain it, give those steps even when the question uses different words. Marking an invoice paid follows the invoice steps. Marking a bill paid follows the purchasing steps.',
+    'The guide is every screen and control this person can use. It is built from NurseryOS, not from a short list of examples. Explain any task those controls can do, in order, using the words in the guide.',
+    'Do not say you do not know a step when the guide lists that control. Do not invent a button, menu, or screen that is not in the guide. If nothing in the guide matches, say that screen is not on this account.',
     'Answer questions about this nursery’s own records with the tools when you have them. A how-to question does not need a tool.',
-    'Teach a screen only when the guide lists it.',
     input.hideMoney
       ? 'This person cannot see revenue or prices. If they ask how much the nursery made, what sales are, a price, a profit, or an amount owed, say it is not available on this account. Do not estimate a dollar amount.'
       : 'Do not quote private numbers outside the access limit.',

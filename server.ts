@@ -1680,7 +1680,15 @@ app.post('/api/run-report', async (req, res) => {
               bol: permissions.canViewBOL,
               reports: permissions.canViewReports,
               tasks: permissions.canViewTasks,
-              team: permissions.canManageTeam
+              team: permissions.canManageTeam,
+              pricing: permissions.canViewPricing,
+              cost: permissions.canEditCost,
+              profit: permissions.canViewProfit,
+              payments: permissions.canCollectPayments || permissions.canViewStripeDashboard,
+              quickbooks: permissions.canUseQuickbooks,
+              retail: permissions.canUseRetailPOS,
+              weights: permissions.canEditWeights,
+              textVendors: permissions.canTextVendors
             }),
             hideMoney: !permissions.canViewReports && !permissions.canViewInvoices,
             screen: typeof screen === 'string' ? screen.slice(0, 80) : ''

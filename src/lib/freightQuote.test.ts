@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightCoveredEmail, freightCoveredRecipients, freightRejectionEmail, freightRejectionReason, freightRepNotice, freightQuoteNotes, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, quoteWeightLabel, salesRepsForTruck, totalStopWeight } from './freightQuote.ts';
+import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightCoveredEmail, freightCoveredRecipients, freightRejectionEmail, freightRejectionReason, freightRepNotice, freightQuoteNotes, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, quoteRequestRecipient, quoteWeightLabel, salesRepsForTruck, totalStopWeight } from './freightQuote.ts';
 
 test('city and state come from the last address line', () => {
   assert.equal(cityState('11428 US 165\nForest Hill, LA 71430'), 'Forest Hill, LA');
@@ -210,6 +210,13 @@ test('a quote or booking alerts the truck sales rep, and the nursery managers wh
     salesRepsForTruck(members, []).map((rep) => rep.userId),
     ['ikey', 'office']
   );
+  assert.deepEqual(quoteRequestRecipient({ userId: 'nathan', email: ' Nathan@Bayou.Example ' }), {
+    userId: 'nathan',
+    email: 'nathan@bayou.example',
+    name: 'nathan@bayou.example'
+  });
+  assert.equal(quoteRequestRecipient({ userId: 'nathan', email: 'not-an-email' }), null);
+  assert.equal(quoteRequestRecipient({ userId: '', email: 'nathan@bayou.example' }), null);
 
   const quote = freightRepNotice({
     kind: 'quote',

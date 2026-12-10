@@ -24,6 +24,7 @@ import {
   freightRepNotice,
   quoteEmail,
   quotePhone,
+  quoteRequestRecipient,
   quoteWeightLabel,
   salesRepsForTruck,
   totalStopWeight
@@ -56,7 +57,10 @@ function originFrom(req: express.Request): string {
   return `${proto}://${host}`;
 }
 
-async function requireQuoteUser(req: express.Request, tenantId: string): Promise<void> {
+async function requireQuoteUser(
+  req: express.Request,
+  tenantId: string
+): Promise<{ uid: string; email: string }> {
   if (!isFirebaseAdminConfigured()) {
     throw Object.assign(new Error('Firebase Admin is not configured on the server.'), { status: 503 });
   }
@@ -70,6 +74,16 @@ async function requireQuoteUser(req: express.Request, tenantId: string): Promise
       status: 403
     });
   }
+  let email = quoteEmail(decoded.email);
+  if (!email) {
+    const user = await getAdminDb().doc(`users/${decoded.uid}`).get();
+    email = quoteEmail(user.data()?.email);
+  }
+  if (!email) {
+    const member = await getAdminDb().doc(`tenants/${tenantId}/members/${decoded.uid}`).get();
+    email = quoteEmail(member.data()?.email);
+  }
+  return { uid: decoded.uid, email };
 }
 
 async function requireTenantMember(req: express.Request, tenantId: string): Promise<void> {
@@ -619,7 +633,7 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         res.status(400).json({ error: 'Missing truck.' });
         return;
       }
-      await requireQuoteUser(req, tenantId);
+      const sender = await requireQuoteUser(req, tenantId);
       const pickups = cleanPickupAddresses(req.body?.pickups);
       if (pickups.length === 0) {
         res.status(400).json({ error: 'Choose at least one pickup address.' });
@@ -698,12 +712,15 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
           subject: mail.subject,
           text: mail.text,
           html: quoteEmailHtml(mail.text, url),
-          fromNameOverride: snapshot.nurseryName
+          fromNameOverride: snapshot.nurseryName,
+          replyToOverride: sender.email || undefined
         });
         await quoteRef.set(
           {
             quoteRequestedEmailedAt: now,
-            quoteRequestedEmailedTo: carriers.map((carrier) => carrier.email)
+            quoteRequestedEmailedTo: carriers.map((carrier) => carrier.email),
+            quoteRequestedByUid: sender.uid,
+            quoteRequestedByEmail: sender.email || null
           },
           { merge: true }
         );
@@ -1159,6 +1176,10 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
           truckId: String(data.truckId || ''),
           nurseryName: String(data.nurseryName || ''),
           kind: 'quote',
+          direct: quoteRequestRecipient({
+            userId: String(data.quoteRequestedByUid || ''),
+            email: String(data.quoteRequestedByEmail || '')
+          }),
           notice: freightRepNotice({
             kind: 'quote',
             truckName: String(data.truckName || 'Truck'),
@@ -1236,42 +1257,46 @@ async function notifyTruckSalesReps(input: {
   truckId: string;
   nurseryName: string;
   kind: 'quote' | 'booked';
+  direct?: { userId: string; email: string; name: string } | null;
   notice: ReturnType<typeof freightRepNotice>;
 }): Promise<void> {
   if (!input.tenantId || !input.truckId || !isFirebaseAdminConfigured()) return;
   const db = getAdminDb();
-  const truckSnap = await db.doc(`tenants/${input.tenantId}/trucks/${input.truckId}`).get();
-  const truck = truckSnap.data() || {};
-  const names = [String(truck.owner || '')];
-  const orderIds = Array.isArray(truck.orderIds)
-    ? truck.orderIds.map((id) => String(id || '')).filter(Boolean)
-    : [];
-  const orderSnaps = await Promise.all(
-    orderIds.map((orderId) => db.doc(`tenants/${input.tenantId}/orders/${orderId}`).get())
-  );
-  for (const snap of orderSnaps) names.push(String(snap.data()?.owner || ''));
-  const membersSnap = await db.collection(`tenants/${input.tenantId}/members`).get();
-  const members = await Promise.all(
-    membersSnap.docs.map(async (doc) => {
-      const data = doc.data() || {};
-      let email = String(data.email || '');
-      let displayName = String(data.displayName || '');
-      if (!email || !displayName) {
-        const user = await db.doc(`users/${doc.id}`).get();
-        const userData = user.data() || {};
-        email = email || String(userData.email || '');
-        displayName = displayName || String(userData.displayName || '');
-      }
-      return {
-        userId: doc.id,
-        email,
-        displayName,
-        role: String(data.role || ''),
-        roles: Array.isArray(data.roles) ? data.roles.map((role) => String(role || '')) : []
-      };
-    })
-  );
-  const recipients = salesRepsForTruck(members, names);
+  let recipients = input.direct?.email ? [input.direct] : [];
+  if (!recipients.length) {
+    const truckSnap = await db.doc(`tenants/${input.tenantId}/trucks/${input.truckId}`).get();
+    const truck = truckSnap.data() || {};
+    const names = [String(truck.owner || '')];
+    const orderIds = Array.isArray(truck.orderIds)
+      ? truck.orderIds.map((id) => String(id || '')).filter(Boolean)
+      : [];
+    const orderSnaps = await Promise.all(
+      orderIds.map((orderId) => db.doc(`tenants/${input.tenantId}/orders/${orderId}`).get())
+    );
+    for (const snap of orderSnaps) names.push(String(snap.data()?.owner || ''));
+    const membersSnap = await db.collection(`tenants/${input.tenantId}/members`).get();
+    const members = await Promise.all(
+      membersSnap.docs.map(async (doc) => {
+        const data = doc.data() || {};
+        let email = String(data.email || '');
+        let displayName = String(data.displayName || '');
+        if (!email || !displayName) {
+          const user = await db.doc(`users/${doc.id}`).get();
+          const userData = user.data() || {};
+          email = email || String(userData.email || '');
+          displayName = displayName || String(userData.displayName || '');
+        }
+        return {
+          userId: doc.id,
+          email,
+          displayName,
+          role: String(data.role || ''),
+          roles: Array.isArray(data.roles) ? data.roles.map((role) => String(role || '')) : []
+        };
+      })
+    );
+    recipients = salesRepsForTruck(members, names);
+  }
   if (!recipients.length) return;
   const url = `/?tab=trucks&truck=${encodeURIComponent(input.truckId)}`;
   const kind = input.kind === 'booked' ? 'freight_booked' : 'freight_quote';

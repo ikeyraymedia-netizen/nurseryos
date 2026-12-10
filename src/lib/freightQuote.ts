@@ -267,6 +267,17 @@ export function salesRepsForTruck(members: SalesRepMember[], names: string[]): S
   return recipients;
 }
 
+/** The signed-in person who sent Get quotes. Carrier replies go to their email. */
+export function quoteRequestRecipient(sender: {
+  userId?: string;
+  email?: string;
+} | null | undefined): SalesRepRecipient | null {
+  const userId = String(sender?.userId || '').trim();
+  const email = quoteEmail(sender?.email);
+  if (!userId || !email) return null;
+  return { userId, email, name: email };
+}
+
 function quoteMoney(amount: number): string {
   return amount.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 }

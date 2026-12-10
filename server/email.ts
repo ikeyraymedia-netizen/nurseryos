@@ -339,6 +339,8 @@ export async function sendTenantInvoiceEmail(params: {
   html?: string;
   fromNameOverride?: string;
   fromEmailOverride?: string;
+  /** Reply-to for this message. Used when the signed-in sender should receive replies. */
+  replyToOverride?: string;
   pdfAttachment?: { filename?: string; content?: string };
 }): Promise<{ messageId: string; fromEmail: string; fromName: string; cc: string[]; bcc: string[] }> {
   const integration = await loadIntegration(params.tenantId);
@@ -372,7 +374,8 @@ export async function sendTenantInvoiceEmail(params: {
 
   const fromName =
     (params.fromNameOverride || chosen.fromName || integration?.fromName || '').trim() || 'Nursery';
-  const replyTo = chosen.fromEmail;
+  const replyOverride = String(params.replyToOverride || '').trim().toLowerCase();
+  const replyTo = looksLikeEmail(replyOverride) ? replyOverride : chosen.fromEmail;
   const to = String(params.to || '').trim().toLowerCase();
   if (!looksLikeEmail(to)) {
     throw Object.assign(new Error('Enter a valid To email address.'), { status: 400 });

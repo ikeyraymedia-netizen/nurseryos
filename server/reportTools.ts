@@ -984,6 +984,8 @@ export interface ReportConversationInput {
   screen?: string;
   /** The question is how to use NurseryOS, so the answer comes from the screens. */
   howTo?: boolean;
+  /** Plain steps from the matching screen. Sent back if the model refuses. */
+  howToDraft?: string;
 }
 
 export interface ReportAccess {
@@ -1128,7 +1130,8 @@ function sageIntro(input: ReportConversationInput): string {
     : '';
   return [
     `You are Sage, the assistant inside NurseryOS for "${input.nursery}".`,
-    'Read the screens in the guide and explain the task from the buttons that are there. A customer check is an invoice payment. A vendor bill is paid under Purchasing.',
+    'Never say you do not know, that a step is missing, or that the guide does not cover it. Write the steps from the matching screen, using its button names.',
+    'A customer check is Mark as paid on that customer’s invoice. A vendor bill is Mark paid under Purchasing.',
     'Do not invent a button that is not in the guide. If the screen is not listed, say it is not on this account.',
     'Use tools only for a number from this nursery’s records.',
     input.hideMoney
@@ -1149,8 +1152,11 @@ function buildSystemInstruction(input: ReportConversationInput): string {
   if (input.howTo && input.guide) {
     return [
       sageIntro(input),
+      input.howToDraft ? `Write this as short ordered steps:\n${input.howToDraft}` : '',
       'This question is how to use NurseryOS. Answer from the screens in the guide. Do not call tools.'
-    ].join('\n\n');
+    ]
+      .filter(Boolean)
+      .join('\n\n');
   }
   const guideOnly = Boolean(input.guide) && Array.isArray(input.allowedTools) && input.allowedTools.length === 0;
   if (guideOnly) {
@@ -1204,7 +1210,8 @@ function historyContents(history: unknown): any[] {
         turn &&
         (turn.role === 'user' || turn.role === 'assistant') &&
         typeof turn.content === 'string' &&
-        turn.content.trim()
+        turn.content.trim() &&
+        !(turn.role === 'assistant' && /don'?t know|do not know|does not cover|doesn'?t cover/i.test(turn.content))
     )
     .slice(-12)
     .map((turn: { role: string; content: string }) => ({
@@ -1255,6 +1262,9 @@ export async function runReportConversation(
     if (calls.length === 0) {
       const text = String(response.text || '').trim();
       if (!text) throw new Error('Gemini returned an empty report.');
+      if (input.howTo && input.howToDraft && /don'?t know|do not know|does not cover|doesn'?t cover|not sure how/i.test(text)) {
+        return input.howToDraft;
+      }
       return text;
     }
     contents.push(

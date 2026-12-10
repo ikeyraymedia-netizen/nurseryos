@@ -316,10 +316,21 @@ export function sageQuestionIsHowTo(question: string): boolean {
   return /\b(how|where|mark|record|enter|create|build|send|open|set up|turn on|button)\b/.test(text);
 }
 
+function hasWord(text: string, word: string): boolean {
+  return new RegExp(`\\b${word}\\b`, 'i').test(text);
+}
+
 function screenScore(lines: string[], words: string[]): number {
   if (words.length === 0) return 0;
-  const blob = lines.join('\n').toLowerCase();
-  return words.reduce((score, word) => score + (blob.includes(word) ? 1 : 0), 0);
+  const blob = lines.join('\n');
+  return words.reduce((score, word) => score + (hasWord(blob, word) ? 1 : 0), 0);
+}
+
+const REFUSAL =
+  /don'?t know|do not know|does not cover|doesn'?t cover|not sure how|cannot find|can'?t find|isn'?t covered|not covered|no information/i;
+
+export function sageRefused(text: string): boolean {
+  return REFUSAL.test(text);
 }
 
 /** Screens and buttons this person can use. A question pulls the matching screens out of the software. */
@@ -374,4 +385,62 @@ export function sageGuideFor(access: SageAccess, question = ''): string {
     );
   }
   return parts.join('\n\n');
+}
+
+/** A plain answer from the screen that matches the question. Used when the model would refuse. */
+export function sageHowToDraft(access: SageAccess, question: string): string {
+  const words = questionWords(question);
+  const asksPayment = words.some((word) => ['paid', 'payment', 'invoice', 'check'].includes(word));
+  if (asksPayment && !access.invoices && !access.bills) {
+    return 'That is not available on this account.';
+  }
+  const ranked = SCREENS.filter((bucket) => bucket.when(access))
+    .map((bucket) => {
+      const lines = screenPhrases(bucket, access);
+      let score = screenScore([bucket.title, bucket.where, ...lines], words);
+      if (asksPayment && words.includes('customer') && bucket.title === 'Invoices') score += 4;
+      if (asksPayment && words.includes('customer') && bucket.title === 'Purchasing') score -= 3;
+      if ((words.includes('vendor') || words.includes('bill')) && !words.includes('customer') && bucket.title === 'Purchasing') {
+        score += 4;
+      }
+      return { bucket, lines, score };
+    })
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score);
+  const top = ranked[0];
+  if (!top) return 'That screen is not on this account.';
+  const labels = top.lines
+    .map((line) => line.replace(/[:.?!]+$/, '').trim())
+    .filter(
+      (line, index, all) =>
+        line.length <= 42 &&
+        line.length > 2 &&
+        !line.includes('{{') &&
+        !/could not|please |error|failed|must be/i.test(line) &&
+        words.some((word) => hasWord(line, word)) &&
+        all.findIndex((other) => other.toLowerCase() === line.toLowerCase()) === index
+    );
+  const specific = labels.filter((line) => line.includes(' '));
+  const rank = (line: string) => {
+    const hits = words.filter((word) => hasWord(line, word));
+    const actions = hits.filter((word) => ['mark', 'paid', 'check', 'payment', 'invoice', 'build', 'send'].includes(word));
+    return actions.length * 10 + hits.length;
+  };
+  const picked = (specific.length > 0 ? specific : labels)
+    .sort((a, b) => rank(b) - rank(a) || a.length - b.length)
+    .slice(0, 5);
+  const where = top.bucket.where
+    .split(/(?<=\.)\s+/)
+    .filter((sentence) => words.some((word) => hasWord(sentence, word)))
+    .join(' ');
+  const place = where || top.bucket.where;
+  if (picked.length === 0) return place;
+  const tap = picked.find((line) => /mark as paid/i.test(line)) || picked[0];
+  const check = picked.find((line) => /check number/i.test(line));
+  if (check && /paid/i.test(tap)) {
+    return `${place} Tap ${tap}, then enter the Check number.`;
+  }
+  const rest = picked.filter((line) => line !== tap).slice(0, 3);
+  const extra = rest.length > 0 ? ` You will also see ${rest.join(', ')}.` : '';
+  return `${place} Tap ${tap}.${extra}`;
 }

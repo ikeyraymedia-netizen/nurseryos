@@ -43,7 +43,7 @@ import { chunkPdfText, extractPdfText } from './server/pdfTextExtract';
 import { getPermissionsForRoles } from './src/lib/permissions';
 import { resolveInvoiceVendorName } from './src/lib/vendorMatch';
 import { applyModuleGates } from './src/lib/modules';
-import { sageGuideFor, sageQuestionIsHowTo } from './src/lib/sageGuide';
+import { sageGuideFor, sageHowToDraft, sageQuestionIsHowTo } from './src/lib/sageGuide';
 import type { MemberRole } from './src/types';
 import {
   ReportLedger,
@@ -1656,6 +1656,34 @@ app.post('/api/run-report', async (req, res) => {
       rawLedger,
       access
     );
+    const asked = String(question || '');
+    const howTo = sage && sageQuestionIsHowTo(asked);
+    const sageAccess = {
+      orders: permissions.canViewOrders,
+      uploadOrders: permissions.canUploadOrders,
+      trucks: permissions.canViewTrucks,
+      buildTrucks: permissions.canBuildTrucks,
+      invoices: permissions.canViewInvoices,
+      customers: permissions.canViewCustomers,
+      inventory: permissions.canViewInventory,
+      bills: permissions.canViewPurchasingDesk,
+      bol: permissions.canViewBOL,
+      reports: permissions.canViewReports,
+      tasks: permissions.canViewTasks,
+      team: permissions.canManageTeam,
+      pricing: permissions.canViewPricing,
+      cost: permissions.canEditCost,
+      profit: permissions.canViewProfit,
+      payments: permissions.canCollectPayments || permissions.canViewStripeDashboard,
+      quickbooks: permissions.canUseQuickbooks,
+      retail: permissions.canUseRetailPOS,
+      weights: permissions.canEditWeights,
+      textVendors: permissions.canTextVendors
+    };
+    if (howTo) {
+      res.json({ report: sageHowToDraft(sageAccess, asked) });
+      return;
+    }
     const conversation = {
       nursery,
       question,
@@ -1664,33 +1692,13 @@ app.post('/api/run-report', async (req, res) => {
       ledger: rawLedger,
       today,
       timeZone,
-      allowedTools: sage && sageQuestionIsHowTo(String(question || '')) ? [] : allowedTools,
+      allowedTools: howTo ? [] : allowedTools,
       scopeNote: reportScopeNote(access),
       ...(sage
         ? {
-            howTo: sageQuestionIsHowTo(String(question || '')),
-            guide: sageGuideFor({
-              orders: permissions.canViewOrders,
-              uploadOrders: permissions.canUploadOrders,
-              trucks: permissions.canViewTrucks,
-              buildTrucks: permissions.canBuildTrucks,
-              invoices: permissions.canViewInvoices,
-              customers: permissions.canViewCustomers,
-              inventory: permissions.canViewInventory,
-              bills: permissions.canViewPurchasingDesk,
-              bol: permissions.canViewBOL,
-              reports: permissions.canViewReports,
-              tasks: permissions.canViewTasks,
-              team: permissions.canManageTeam,
-              pricing: permissions.canViewPricing,
-              cost: permissions.canEditCost,
-              profit: permissions.canViewProfit,
-              payments: permissions.canCollectPayments || permissions.canViewStripeDashboard,
-              quickbooks: permissions.canUseQuickbooks,
-              retail: permissions.canUseRetailPOS,
-              weights: permissions.canEditWeights,
-              textVendors: permissions.canTextVendors
-            }, String(question || '')),
+            howTo,
+            howToDraft: howTo ? sageHowToDraft(sageAccess, asked) : '',
+            guide: sageGuideFor(sageAccess, asked),
             hideMoney: !permissions.canViewReports && !permissions.canViewInvoices,
             screen: typeof screen === 'string' ? screen.slice(0, 80) : ''
           }

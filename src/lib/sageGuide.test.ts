@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sageGuideFor, sageQuestionIsHowTo, type SageAccess } from './sageGuide.ts';
+import { sageGuideFor, sageHowToDraft, sageQuestionIsHowTo, sageRefused, type SageAccess } from './sageGuide.ts';
 
 const none: SageAccess = {
   orders: false,
@@ -126,6 +126,67 @@ test('a customer check question pulls the invoice screen, not a written script',
   assert.match(owner, /Mark as paid/);
   assert.match(owner, /Check number/);
   assert.match(owner, /Invoices/);
+  const draft = sageHowToDraft(
+    {
+      orders: true,
+      uploadOrders: true,
+      trucks: true,
+      buildTrucks: true,
+      invoices: true,
+      customers: true,
+      inventory: true,
+      bills: true,
+      bol: true,
+      reports: true,
+      tasks: true,
+      team: true,
+      pricing: true,
+      cost: true,
+      profit: true,
+      payments: true,
+      quickbooks: true,
+      retail: true,
+      weights: true,
+      textVendors: true
+    },
+    asked
+  );
+  assert.match(draft, /Mark as paid/);
+  assert.match(draft, /Check number/);
+  assert.match(draft, /Tap Mark as paid/);
+  assert.match(draft, /Estimates, Invoices & Credits/);
+  const bill = sageHowToDraft(
+    {
+      orders: true,
+      uploadOrders: true,
+      trucks: true,
+      buildTrucks: true,
+      invoices: true,
+      customers: true,
+      inventory: true,
+      bills: true,
+      bol: true,
+      reports: true,
+      tasks: true,
+      team: true,
+      pricing: true,
+      cost: true,
+      profit: true,
+      payments: true,
+      quickbooks: true,
+      retail: true,
+      weights: true,
+      textVendors: true
+    },
+    'how do I mark a vendor bill paid?'
+  );
+  assert.match(bill, /Mark paid/);
+  assert.match(bill, /vendor payments/);
+  assert.equal(sageRefused('I do not know that step.'), true);
+  assert.equal(
+    sageHowToDraft({ ...none, orders: true, trucks: true, tasks: true }, asked),
+    'That is not available on this account.'
+  );
   const loader = sageGuideFor(
     {
       ...none,

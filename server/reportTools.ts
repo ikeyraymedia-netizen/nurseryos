@@ -598,6 +598,224 @@ function queryOrders(ledger: ReportLedger, args: Record<string, any>) {
   };
 }
 
+function dayKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function shiftDay(day: string, days: number): string {
+  const match = day.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return day;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  date.setDate(date.getDate() + days);
+  return dayKey(date);
+}
+
+function sundayOf(day: string): string {
+  const match = day.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return day;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  date.setDate(date.getDate() - date.getDay());
+  return dayKey(date);
+}
+
+/** Who ordered a plant. Null when the question is not that kind of lookup. */
+export function sageOrdersAnswer(ledger: ReportLedger, question: string, today: string): string | null {
+  const text = question.trim().replace(/\?+$/, '');
+  const asked = text.match(/^(?:who|which customers?)\s+(?:had|has|have|ordered|got)\s+(.+)$/i);
+  if (!asked) return null;
+  let rest = asked[1].trim();
+  let period = '';
+  const periodMatch = rest.match(/\b(this week|last week|this month|today)\b/i);
+  if (periodMatch) {
+    period = periodMatch[1].toLowerCase();
+    rest = rest.replace(periodMatch[0], ' ');
+  }
+  const plant = rest.replace(/\bon\s+orders?\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  if (plant.length < 3) return null;
+
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : dayKey(new Date());
+  let from = '';
+  let to = '';
+  let when = 'on orders';
+  if (period === 'today') {
+    from = to = day;
+    when = 'today';
+  } else if (period === 'this month') {
+    from = `${day.slice(0, 8)}01`;
+    to = day;
+    when = 'this month';
+  } else if (period === 'last week') {
+    from = shiftDay(sundayOf(day), -7);
+    to = shiftDay(from, 6);
+    when = 'last week';
+  } else if (period === 'this week') {
+    from = sundayOf(day);
+    to = day;
+    when = 'this week';
+  }
+
+  const names = new Set<string>();
+  const byCustomer = new Map<string, number>();
+  for (const order of ledger.orders || []) {
+    const created = inRange(order.date, from, to);
+    const loading = inRange(order.loadingDate || '', from, to);
+    if (from && !created && !loading) continue;
+    for (const item of order.items || []) {
+      if (!textMatches(item.plant, plant)) continue;
+      names.add(item.plant);
+      byCustomer.set(order.customer, (byCustomer.get(order.customer) || 0) + (item.qty || 0));
+    }
+  }
+  const shown = plant.charAt(0).toUpperCase() + plant.slice(1);
+  if (byCustomer.size === 0) return `No order ${when} has ${shown}.`;
+  const rows = [...byCustomer.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const who = rows.map(([customer, qty]) => `${customer} (${qty})`).join(', ');
+  const matched = [...names].filter((name) => name.toLowerCase() !== plant.toLowerCase());
+  const named = matched.length ? ` Plant name on the order: ${matched.join(', ')}.` : '';
+  return `${shown} ${when}: ${who}.${named}`;
+}
+
+const RECORD_STOP = new Set([
+  'who', 'what', 'which', 'when', 'where', 'had', 'have', 'has', 'the', 'this', 'week', 'today',
+  'month', 'last', 'orders', 'order', 'trucks', 'truck', 'still', 'loading', 'loaded', 'sales',
+  'revenue', 'profit', 'much', 'many', 'did', 'does', 'for', 'and', 'with', 'from', 'that', 'are',
+  'was', 'were', 'on', 'in', 'of', 'a', 'an', 'to', 'me', 'our', 'we', 'show', 'list', 'please',
+  'inventory', 'hand', 'customers', 'customer', 'about', 'any', 'all'
+]);
+
+function recordWords(question: string): string[] {
+  return [
+    ...new Set(
+      question
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((word) => word.length > 2 && !RECORD_STOP.has(word))
+    )
+  ];
+}
+
+function periodOf(question: string, today: string): { from: string; to: string; when: string } {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : dayKey(new Date());
+  const text = question.toLowerCase();
+  if (/\btoday\b/.test(text)) return { from: day, to: day, when: 'today' };
+  if (/\bthis month\b/.test(text)) return { from: `${day.slice(0, 8)}01`, to: day, when: 'this month' };
+  if (/\blast week\b/.test(text)) {
+    const from = shiftDay(sundayOf(day), -7);
+    return { from, to: shiftDay(from, 6), when: 'last week' };
+  }
+  if (/\bthis week\b/.test(text)) return { from: sundayOf(day), to: day, when: 'this week' };
+  return { from: '', to: '', when: '' };
+}
+
+function money(amount: number): string {
+  return amount.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+}
+
+/**
+ * Answers a Sage question from the nursery records already on the request.
+ * How-to questions are handled separately. This does not call a model.
+ */
+export function sageAnswerAll(
+  ledger: ReportLedger,
+  question: string,
+  today: string,
+  options: { sales?: boolean } = {}
+): string | null {
+  const text = question.trim();
+  if (!text) return null;
+  const ordersHit = sageOrdersAnswer(ledger, text, today);
+  if (ordersHit) return ordersHit;
+
+  const q = text.toLowerCase();
+  const period = periodOf(text, today);
+  const words = recordWords(text);
+  const wantsSales = /\b(sales|revenue|profit)\b/.test(q) || /\bhow much\b/.test(q);
+  const wantsTrucks = /\btrucks?\b/.test(q) || /\bloading\b/.test(q);
+  const wantsInventory = /\binventory\b/.test(q) || /\bon hand\b/.test(q);
+
+  if (wantsSales) {
+    if (!options.sales) return 'Sales are not on this account.';
+    const sales = querySales(ledger, {
+      dateFrom: period.from || undefined,
+      dateTo: period.to || undefined,
+      groupBy: 'customer',
+      limit: 12
+    });
+    const when = period.when || 'in the records';
+    const total = sales.totals.documentTotal;
+    if (!sales.rowCount) return `No sales ${when}.`;
+    const lines = sales.rows
+      .slice(0, 12)
+      .map((row) => `${row.key} (${money(row.documentTotal)})`)
+      .join(', ');
+    return `Sales ${when}: ${money(total)}. ${lines}.`;
+  }
+
+  if (wantsTrucks) {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : dayKey(new Date());
+    const unfinished = /\bstill\b|\bloading\b/.test(q);
+    const trucks = (ledger.trucks || []).filter((truck) => {
+      if (unfinished && truck.status === 'completed') return false;
+      if (period.from) {
+        if (!inRange(truck.loadingDate || '', period.from, period.to)) return false;
+      } else if (unfinished) {
+        const loadingToday = String(truck.loadingDate || '').slice(0, 10) === day;
+        if (truck.status !== 'loading' && !loadingToday) return false;
+      }
+      if (words.length === 0) return true;
+      const blob = `${truck.name} ${truck.carrier || ''} ${truckCities(truck).join(' ')} ${truck.truckType || ''}`;
+      return words.some((word) => textMatches(blob, word));
+    });
+    const when = period.when ? ` ${period.when}` : '';
+    if (trucks.length === 0) return `No trucks match that${when}.`;
+    const lines = trucks
+      .slice(0, 15)
+      .map((truck) => {
+        const cities = truckCities(truck).slice(0, 3).join(', ');
+        return `${truck.name} (${truck.status}${cities ? `, ${cities}` : ''})`;
+      })
+      .join(', ');
+    const more = trucks.length > 15 ? ` and ${trucks.length - 15} more` : '';
+    return `Trucks${when}: ${lines}${more}.`;
+  }
+
+  if (wantsInventory) {
+    const plants = (ledger.inventory || []).filter(
+      (plant) => words.length === 0 || words.some((word) => textMatches(plant.plant, word) || textMatches(plant.size, word))
+    );
+    if (plants.length === 0) return 'Nothing in inventory matches that.';
+    const lines = plants
+      .slice(0, 12)
+      .map((plant) => `${plant.plant} ${plant.size} (${plant.qty})`.trim())
+      .join(', ');
+    return `Inventory: ${lines}.`;
+  }
+
+  if (words.length === 0) {
+    return 'Ask who ordered a plant, which trucks are loading, what is on hand, or what sales are.';
+  }
+
+  const hits: string[] = [];
+  const seen = new Set<string>();
+  for (const order of ledger.orders || []) {
+    for (const item of order.items || []) {
+      const blob = `${item.plant} ${order.customer} ${order.truck || ''}`;
+      if (!words.some((word) => textMatches(blob, word))) continue;
+      const line = `${order.customer}: ${item.plant} ${item.size} × ${item.qty}`.trim();
+      if (seen.has(line)) continue;
+      seen.add(line);
+      hits.push(line);
+      if (hits.length >= 12) break;
+    }
+    if (hits.length >= 12) break;
+  }
+  if (hits.length === 0) return `Nothing in the orders matches ${words.join(' ')}.`;
+  return hits.join('. ') + '.';
+}
+
 function queryInventory(ledger: ReportLedger, args: Record<string, any>) {
   const items = (ledger.inventory || []).filter(
     (p) =>

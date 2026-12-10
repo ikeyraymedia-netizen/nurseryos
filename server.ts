@@ -46,6 +46,7 @@ import { applyModuleGates } from './src/lib/modules';
 import { sageGuideFor, sageHowToDraft, sageQuestionIsHowTo } from './src/lib/sageGuide';
 import type { MemberRole } from './src/types';
 import {
+  sageAnswerAll,
   ReportLedger,
   reportAccessFor,
   reportScopeNote,
@@ -1683,6 +1684,15 @@ app.post('/api/run-report', async (req, res) => {
     if (howTo) {
       res.json({ report: sageHowToDraft(sageAccess, asked) });
       return;
+    }
+    if (sage) {
+      const recordsAnswer = sageAnswerAll(rawLedger, asked, typeof today === 'string' ? today : '', {
+        sales: access.invoices
+      });
+      if (recordsAnswer) {
+        res.json({ report: recordsAnswer });
+        return;
+      }
     }
     const conversation = {
       nursery,

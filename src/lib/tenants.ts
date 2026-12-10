@@ -158,6 +158,10 @@ export async function setActiveTenantForUser(uid: string, tenantId: string): Pro
   await updateDoc(doc(db, 'users', uid), { activeTenantId: tenantId });
 }
 
+export async function clearActiveTenantForUser(uid: string): Promise<void> {
+  await updateDoc(doc(db, 'users', uid), { activeTenantId: null });
+}
+
 export async function renameTenant(tenantId: string, name: string): Promise<void> {
   const trimmed = name.trim();
   if (!trimmed) throw new Error('Nursery name is required.');

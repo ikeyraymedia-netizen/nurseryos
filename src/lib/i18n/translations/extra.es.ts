@@ -2219,7 +2219,7 @@ const extra = {
     remittanceFailed: 'No se pudo guardar la dirección de pago.',
     carrierEmailsTitle: 'Correos de transportistas y brókers',
     carrierEmailsHint:
-      'Obtener cotizaciones envía a estos correos el enlace para escribir una tarifa. Usar esta tarifa les escribe de nuevo cuando necesita el camión.',
+      'Obtener cotizaciones envía a estos correos el enlace para escribir una tarifa. Usar esta tarifa escribe solo a ese transportista para reservar el camión, y avisa a los demás que cotizaron que la carga ya está cubierta.',
     carrierEmailsName: 'Nombre',
     carrierEmailsEmail: 'Correo',
     carrierEmailsAdd: 'Agregar correo',

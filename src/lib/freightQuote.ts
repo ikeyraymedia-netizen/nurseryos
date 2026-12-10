@@ -476,3 +476,42 @@ export function freightAcceptanceEmail(input: {
     .join('\n\n');
   return { subject, text };
 }
+
+/** Other carriers who quoted this truck, excluding the one whose rate was used. */
+export function freightCoveredRecipients(
+  quotes: { id: string; email?: string; carrierName?: string; rejectedAt?: string }[],
+  chosenId: string
+): { email: string; carrierName: string }[] {
+  const chosen = quotes.find((quote) => quote.id === chosenId);
+  const skip = new Set<string>();
+  const chosenEmail = quoteEmail(chosen?.email);
+  if (chosenEmail) skip.add(chosenEmail);
+  const recipients: { email: string; carrierName: string }[] = [];
+  for (const quote of quotes) {
+    if (quote.id === chosenId || String(quote.rejectedAt || '').trim()) continue;
+    const email = quoteEmail(quote.email);
+    if (!email || skip.has(email)) continue;
+    skip.add(email);
+    recipients.push({
+      email,
+      carrierName: String(quote.carrierName || '').trim() || 'your company'
+    });
+  }
+  return recipients;
+}
+
+export function freightCoveredEmail(input: {
+  nurseryName: string;
+  truckName: string;
+  carrierName: string;
+}): { subject: string; text: string } {
+  const nursery = input.nurseryName.trim() || 'Nursery';
+  const truck = input.truckName.trim() || 'this truck';
+  const carrier = input.carrierName.trim() || 'your company';
+  const subject = `This load is covered — ${truck}`;
+  const text = [
+    `${nursery} has covered the load on ${truck}.`,
+    `Thank you for the quote from ${carrier}.`
+  ].join('\n\n');
+  return { subject, text };
+}

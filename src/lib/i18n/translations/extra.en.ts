@@ -2199,7 +2199,7 @@ const extra = {
     remittanceFailed: 'Could not save the remittance address.',
     carrierEmailsTitle: 'Carrier / broker emails',
     carrierEmailsHint:
-      'Get quotes emails these addresses the link to enter a rate. Use this rate emails them again when you need the truck.',
+      'Get quotes emails these addresses the link to enter a rate. Use this rate emails only that carrier to book the truck, and tells the others who quoted that the load is covered.',
     carrierEmailsName: 'Name',
     carrierEmailsEmail: 'Email',
     carrierEmailsAdd: 'Add email',

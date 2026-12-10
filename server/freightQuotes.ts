@@ -3,6 +3,8 @@ import express from 'express';
 import {
   FREIGHT_QUOTE_LINK,
   freightAcceptanceEmail,
+  freightCoveredEmail,
+  freightCoveredRecipients,
   freightRejectionEmail,
   freightRejectionReason,
   freightQuoteNotes,
@@ -230,10 +232,20 @@ function publicPayload(docId: string, data: Record<string, unknown>, url: string
     emailedTo: Array.isArray(data.acceptanceEmailedTo)
       ? data.acceptanceEmailedTo.map((email) => String(email || '').trim()).filter(Boolean)
       : [],
+    coveredEmailedTo: Array.isArray(data.coveredEmailedTo)
+      ? data.coveredEmailedTo.map((email) => String(email || '').trim()).filter(Boolean)
+      : [],
     requestEmailedTo: Array.isArray(data.quoteRequestedEmailedTo)
       ? data.quoteRequestedEmailedTo.map((email) => String(email || '').trim()).filter(Boolean)
       : []
   };
+}
+
+function plainEmailHtml(text: string): string {
+  return `<div style="font-family:Arial,sans-serif;max-width:560px;color:#142126;">${text
+    .split('\n\n')
+    .map((part) => `<p style="margin:0 0 12px;line-height:1.45;">${escapeHtml(part)}</p>`)
+    .join('')}</div>`;
 }
 
 function quoteEmailHtml(text: string, url: string, buttonLabel = 'Enter your rate here'): string {
@@ -751,52 +763,84 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         res.status(404).json({ error: 'That quote is not on this truck.' });
         return;
       }
-      const carriers = await loadFreightCarriers(tenantId);
-      if (carriers.length === 0) {
-        res.status(400).json({
-          error: 'Add carrier and broker emails in Settings → Nursery before using a rate.'
-        });
-        return;
-      }
       const chosen = quotes.find((quote) => quote.id === quoteId);
       if (chosen?.rejectedAt) {
         res.status(400).json({ error: 'That quote was rejected.' });
         return;
       }
+      if (!chosen?.email) {
+        res.status(400).json({
+          error: 'This carrier did not leave an email, so the booking email cannot be sent.'
+        });
+        return;
+      }
       const now = new Date().toISOString();
       await existing.ref.set({ chosenQuoteId: quoteId, updatedAt: now }, { merge: true });
       const url = `${originFrom(req)}/quote/${existing.id}#book`;
+      const nurseryName = String(existing.data()?.nurseryName || 'Nursery');
+      const truckName = String(existing.data()?.truckName || 'Truck');
+      const pageUrl = url.replace(/#book$/, '');
       try {
         const mail = freightAcceptanceEmail({
-          nurseryName: String(existing.data()?.nurseryName || 'Nursery'),
-          truckName: String(existing.data()?.truckName || 'Truck'),
+          nurseryName,
+          truckName,
           loadingDate: String(existing.data()?.loadingDate || ''),
-          carrierName: chosen?.carrierName || 'the carrier',
-          amount: chosen?.amount || 0,
+          carrierName: chosen.carrierName || 'the carrier',
+          amount: chosen.amount || 0,
           url
         });
         await sendTenantInvoiceEmail({
           tenantId,
-          to: carriers[0].email,
-          bcc: carriers.map((carrier) => carrier.email),
-          blindCopy: true,
+          to: chosen.email,
           subject: mail.subject,
           text: mail.text,
           html: quoteEmailHtml(mail.text, url, 'Open and book the truck'),
-          fromNameOverride: String(existing.data()?.nurseryName || 'Nursery')
+          fromNameOverride: nurseryName
         });
-        await existing.ref.set(
-          {
-            acceptanceEmailedAt: now,
-            acceptanceEmailedTo: carriers.map((carrier) => carrier.email)
-          },
-          { merge: true }
-        );
       } catch (err) {
         const saved = await existing.ref.get();
         res.status(502).json({
-          ...publicPayload(existing.id, saved.data() || {}, url.replace(/#book$/, '')),
-          emailError: (err as Error).message || 'The rate was saved, but the email could not be sent.'
+          ...publicPayload(existing.id, saved.data() || {}, pageUrl),
+          emailError: (err as Error).message || 'The rate was saved, but the booking email could not be sent.'
+        });
+        return;
+      }
+      const coveredSent: string[] = [];
+      const coveredFailed: string[] = [];
+      for (const carrier of freightCoveredRecipients(quotes, quoteId)) {
+        const covered = freightCoveredEmail({
+          nurseryName,
+          truckName,
+          carrierName: carrier.carrierName
+        });
+        try {
+          await sendTenantInvoiceEmail({
+            tenantId,
+            to: carrier.email,
+            subject: covered.subject,
+            text: covered.text,
+            html: plainEmailHtml(covered.text),
+            fromNameOverride: nurseryName
+          });
+          coveredSent.push(carrier.email);
+        } catch {
+          coveredFailed.push(carrier.email);
+        }
+      }
+      await existing.ref.set(
+        {
+          acceptanceEmailedAt: now,
+          acceptanceEmailedTo: [chosen.email],
+          coveredEmailedAt: coveredSent.length ? now : null,
+          coveredEmailedTo: coveredSent
+        },
+        { merge: true }
+      );
+      if (coveredFailed.length) {
+        const saved = await existing.ref.get();
+        res.status(502).json({
+          ...publicPayload(existing.id, saved.data() || {}, pageUrl),
+          emailError: `The booking email was sent, but the covered note could not be sent to ${coveredFailed.join(', ')}.`
         });
         return;
       }

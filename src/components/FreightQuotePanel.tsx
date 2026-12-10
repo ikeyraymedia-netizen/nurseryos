@@ -21,6 +21,7 @@ interface FreightQuoteRequest {
   quotes: FreightQuoteReply[];
   chosenQuoteId: string | null;
   emailedTo?: string[];
+  coveredEmailedTo?: string[];
   requestEmailedTo?: string[];
 }
 
@@ -472,7 +473,7 @@ export const FreightQuotePanel: React.FC<{
           <p className="text-[10px] font-bold uppercase tracking-wide text-ink-700">Freight quotes</p>
           <p className="mt-1 text-sm font-semibold text-gray-900">Truck type: {equipment}</p>
           <p className="mt-1 text-sm text-gray-600">
-            Enter the pickup, the drops, and the times. Get quote shows the email. Send is what emails the carriers. Undo clears a rate you picked. Reset quotes removes the rates so you can send again.
+            Enter the pickup, the drops, and the times. Get quote shows the email. Send is what emails the carriers. Use this rate emails that carrier to book the truck, and tells the others who quoted that the load is covered. Undo clears a rate you picked. Reset quotes removes the rates so you can send again.
           </p>
         </div>
         <div className="flex gap-2">
@@ -503,7 +504,10 @@ export const FreightQuotePanel: React.FC<{
               {[chosen.email, chosen.phone].filter(Boolean).join(' · ')}
             </span>
           )}
-          {request?.emailedTo?.length ? ` Emailed ${request.emailedTo.join(', ')}.` : ''}
+          {request?.emailedTo?.length ? ` Emailed ${request.emailedTo.join(', ')} to book the truck.` : ''}
+          {request?.coveredEmailedTo?.length
+            ? ` Told ${request.coveredEmailedTo.join(', ')} the load is covered.`
+            : ''}
           {chosen.bookedAt
             ? ` Booked. Pickup ETA ${pickupEtaLabel(chosen.pickupDate, chosen.pickupTime)}.`
             : ' They open the link to mark the truck booked and enter the pickup time.'}

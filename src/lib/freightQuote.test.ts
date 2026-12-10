@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightRejectionEmail, freightRejectionReason, freightRepNotice, freightQuoteNotes, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, quoteWeightLabel, salesRepsForTruck, totalStopWeight } from './freightQuote.ts';
+import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightCoveredEmail, freightCoveredRecipients, freightRejectionEmail, freightRejectionReason, freightRepNotice, freightQuoteNotes, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, quoteWeightLabel, salesRepsForTruck, totalStopWeight } from './freightQuote.ts';
 
 test('city and state come from the last address line', () => {
   assert.equal(cityState('11428 US 165\nForest Hill, LA 71430'), 'Forest Hill, LA');
@@ -157,6 +157,29 @@ test('using a rate writes the booking email', () => {
   assert.match(mail.text, /\$1,850\.00/);
   assert.match(mail.text, /pickup time/i);
   assert.match(mail.text, /#book/);
+});
+
+test('using a rate tells the other carriers the load is covered', () => {
+  const quotes = [
+    { id: 'a', email: 'chosen@carrier.example', carrierName: 'Cajun Freight' },
+    { id: 'b', email: 'other@broker.example', carrierName: 'TQL' },
+    { id: 'c', email: 'Chosen@carrier.example', carrierName: 'Cajun Freight desk' },
+    { id: 'd', email: 'passed@carrier.example', carrierName: 'Passed Freight', rejectedAt: '2026-12-07T12:00:00.000Z' },
+    { id: 'e', email: '', carrierName: 'No Email Freight' }
+  ];
+  assert.deepEqual(freightCoveredRecipients(quotes, 'a'), [
+    { email: 'other@broker.example', carrierName: 'TQL' }
+  ]);
+  const mail = freightCoveredEmail({
+    nurseryName: 'Bayou State Plant Co',
+    truckName: 'Green Trade / Creech',
+    carrierName: 'TQL'
+  });
+  assert.equal(mail.subject, 'This load is covered — Green Trade / Creech');
+  assert.match(mail.text, /has covered the load on Green Trade \/ Creech/);
+  assert.match(mail.text, /Thank you for the quote from TQL/);
+  assert.doesNotMatch(mail.text, /\$/);
+  assert.doesNotMatch(mail.text, /quote\//);
 });
 
 test('rejecting a quote writes the carrier email with the reason', () => {

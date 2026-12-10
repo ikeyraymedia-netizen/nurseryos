@@ -91,7 +91,7 @@ const SCREENS: ScreenBucket[] = [
   },
   {
     title: 'Invoices',
-    where: 'Send Invoice is on a truck. Saved invoices are under the customer, in Estimates, Invoices & Credits. Mark as paid is on the invoice and on the customer’s unpaid invoices. A smaller amount leaves the rest open. Edit payment changes a payment already recorded. Enter 0 there to mark the invoice unpaid again.',
+    where: 'Send Invoice is on a truck. Saved invoices are under the customer, in Estimates, Invoices & Credits.',
     when: (access) => access.invoices,
     translation: [en.invoice, en.paymentMethod, en.payment],
     files: ['InvoiceModal.tsx', 'MarkPaidModal.tsx']
@@ -105,7 +105,7 @@ const SCREENS: ScreenBucket[] = [
   },
   {
     title: 'Purchasing',
-    where: 'Open Purchasing. Bills, purchase orders, receiving, and vendor payments are here. Mark paid on a bill is a vendor bill, not a customer invoice.',
+    where: 'Open Purchasing. Bills, purchase orders, receiving, and vendor payments are here.',
     when: (access) => access.bills,
     translation: [en.purchasing, en.vendor, en.category, en.scanner],
     files: [
@@ -292,12 +292,57 @@ function screenPhrases(bucket: ScreenBucket, access: SageAccess): string[] {
   return [...phrases].sort((a, b) => a.length - b.length || a.localeCompare(b));
 }
 
-/** Every control this person can use, taken from NurseryOS itself. */
-export function sageGuideFor(access: SageAccess): string {
+const STOP_WORDS = new Set([
+  'a', 'an', 'the', 'i', 'me', 'my', 'we', 'our', 'you', 'your', 'do', 'does', 'did', 'how', 'to',
+  'from', 'of', 'in', 'on', 'at', 'for', 'and', 'or', 'it', 'this', 'that', 'when', 'what', 'where',
+  'can', 'is', 'are', 'be', 'with', 'as', 'if', 'into', 'about', 'just', 'please'
+]);
+
+export function questionWords(question: string): string[] {
+  const words = question
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word.length > 2 && !STOP_WORDS.has(word));
+  return [...new Set(words)];
+}
+
+/** A how-to stays on the screens. A number question still uses the nursery records. */
+export function sageQuestionIsHowTo(question: string): boolean {
+  const text = question.toLowerCase();
+  if (/\bhow (much|many)\b/.test(text)) return false;
+  if (/\b(revenue|profit|sales this|what did we|which trucks|who owes)\b/.test(text) && !/\bhow do\b/.test(text)) {
+    return false;
+  }
+  return /\b(how|where|mark|record|enter|create|build|send|open|set up|turn on|button)\b/.test(text);
+}
+
+function screenScore(lines: string[], words: string[]): number {
+  if (words.length === 0) return 0;
+  const blob = lines.join('\n').toLowerCase();
+  return words.reduce((score, word) => score + (blob.includes(word) ? 1 : 0), 0);
+}
+
+/** Screens and buttons this person can use. A question pulls the matching screens out of the software. */
+export function sageGuideFor(access: SageAccess, question = ''): string {
+  const words = questionWords(question);
   const seen = new Set<string>();
+  const available: { title: string; where: string; lines: string[] }[] = [];
+  for (const bucket of SCREENS) {
+    if (!bucket.when(access)) continue;
+    const lines: string[] = [];
+    for (const phrase of screenPhrases(bucket, access)) {
+      const key = phrase.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      lines.push(phrase);
+    }
+    available.push({ title: bucket.title, where: bucket.where, lines });
+  }
+
   const parts = [
-    'This is the complete NurseryOS guide for this account. Every control below is taken from the software. Explain any task these controls can do. Put the steps in order and use these words.',
-    'If a control is listed, answer with it. Do not say you do not know that step. If a screen is not listed, say it is not on this account. Do not invent a button, menu, or dollar amount.',
+    'You are reading the NurseryOS screens this account can open. Work out the steps from these buttons and labels. Use their words.',
+    'Customer payments, checks, and invoices are on Invoices and Customers. Vendor bills are on Purchasing.',
+    'If they ask about a screen that is not listed, say it is not on this account. Do not invent a button or a dollar amount.',
     'You do not click, save, send, pay, email, or change any record. You only explain.'
   ];
   if (!access.reports && !access.invoices && !access.pricing && !access.profit) {
@@ -308,17 +353,25 @@ export function sageGuideFor(access: SageAccess): string {
   if (!access.pricing && !access.cost && !access.invoices && !access.bills) {
     parts.push('Do not answer prices or costs.');
   }
-  for (const bucket of SCREENS) {
-    if (!bucket.when(access)) continue;
-    const lines: string[] = [];
-    for (const phrase of screenPhrases(bucket, access)) {
-      const key = phrase.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      lines.push(phrase);
-    }
+  parts.push(
+    ['Screens', ...available.map((screen) => `${screen.title}. ${screen.where}`)].join('\n')
+  );
+
+  const ranked = available
+    .map((screen) => ({ screen, score: screenScore([screen.title, screen.where, ...screen.lines], words) }))
+    .filter((item) => (words.length === 0 ? item.screen.lines.length > 0 : item.score > 0))
+    .sort((a, b) => b.score - a.score);
+  const chosen = words.length === 0 ? ranked : ranked.slice(0, 4);
+  for (const item of chosen) {
+    const matching =
+      words.length === 0
+        ? item.screen.lines.slice(0, 30)
+        : item.screen.lines.filter((line) => words.some((word) => line.toLowerCase().includes(word)));
+    const lines = matching.slice(0, 40);
     if (lines.length === 0) continue;
-    parts.push([`${bucket.title}. ${bucket.where}`, ...lines.map((line) => `- ${line}`)].join('\n'));
+    parts.push(
+      [`${item.screen.title}. ${item.screen.where}`, ...lines.map((line) => `- ${line}`)].join('\n')
+    );
   }
   return parts.join('\n\n');
 }

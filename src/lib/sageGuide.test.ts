@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sageGuideFor, type SageAccess } from './sageGuide.ts';
+import { sageGuideFor, sageQuestionIsHowTo, type SageAccess } from './sageGuide.ts';
 
 const none: SageAccess = {
   orders: false,
@@ -85,13 +85,57 @@ test('an owner guide is the whole product, including invoices and sales', () => 
     weights: true,
     textVendors: true
   });
-  assert.match(owner, /complete NurseryOS guide/);
-  assert.match(owner, /Mark as paid/);
-  assert.match(owner, /Due on Receipt/);
-  assert.match(owner, /Edit payment/);
-  assert.match(owner, /Use this rate/);
+  assert.match(owner, /Invoices/);
+  assert.match(owner, /Purchasing/);
+  assert.match(owner, /Reports/);
   assert.match(owner, /Build truck/i);
-  assert.match(owner, /vendor bill/i);
+  assert.match(owner, /Use this rate/);
   assert.doesNotMatch(owner, /Do not answer revenue/);
-  assert.ok(owner.length > 8000, `guide is only ${owner.length} characters`);
+  assert.doesNotMatch(owner, /do not know that step/i);
+});
+
+test('a customer check question pulls the invoice screen, not a written script', () => {
+  const asked = 'when I receive a check from a customer how do I mark it as paid?';
+  assert.equal(sageQuestionIsHowTo(asked), true);
+  assert.equal(sageQuestionIsHowTo('how much revenue did we do this month'), false);
+  const owner = sageGuideFor(
+    {
+      orders: true,
+      uploadOrders: true,
+      trucks: true,
+      buildTrucks: true,
+      invoices: true,
+      customers: true,
+      inventory: true,
+      bills: true,
+      bol: true,
+      reports: true,
+      tasks: true,
+      team: true,
+      pricing: true,
+      cost: true,
+      profit: true,
+      payments: true,
+      quickbooks: true,
+      retail: true,
+      weights: true,
+      textVendors: true
+    },
+    asked
+  );
+  assert.match(owner, /Mark as paid/);
+  assert.match(owner, /Check number/);
+  assert.match(owner, /Invoices/);
+  const loader = sageGuideFor(
+    {
+      ...none,
+      orders: true,
+      trucks: true,
+      tasks: true
+    },
+    asked
+  );
+  assert.doesNotMatch(loader, /Mark as paid/);
+  assert.doesNotMatch(loader, /Check number/);
+  assert.match(loader, /not available on this account/);
 });

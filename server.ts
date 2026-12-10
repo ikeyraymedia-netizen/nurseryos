@@ -43,7 +43,7 @@ import { chunkPdfText, extractPdfText } from './server/pdfTextExtract';
 import { getPermissionsForRoles } from './src/lib/permissions';
 import { resolveInvoiceVendorName } from './src/lib/vendorMatch';
 import { applyModuleGates } from './src/lib/modules';
-import { sageGuideFor } from './src/lib/sageGuide';
+import { sageGuideFor, sageQuestionIsHowTo } from './src/lib/sageGuide';
 import type { MemberRole } from './src/types';
 import {
   ReportLedger,
@@ -1664,10 +1664,11 @@ app.post('/api/run-report', async (req, res) => {
       ledger: rawLedger,
       today,
       timeZone,
-      allowedTools,
+      allowedTools: sage && sageQuestionIsHowTo(String(question || '')) ? [] : allowedTools,
       scopeNote: reportScopeNote(access),
       ...(sage
         ? {
+            howTo: sageQuestionIsHowTo(String(question || '')),
             guide: sageGuideFor({
               orders: permissions.canViewOrders,
               uploadOrders: permissions.canUploadOrders,
@@ -1689,7 +1690,7 @@ app.post('/api/run-report', async (req, res) => {
               retail: permissions.canUseRetailPOS,
               weights: permissions.canEditWeights,
               textVendors: permissions.canTextVendors
-            }),
+            }, String(question || '')),
             hideMoney: !permissions.canViewReports && !permissions.canViewInvoices,
             screen: typeof screen === 'string' ? screen.slice(0, 80) : ''
           }

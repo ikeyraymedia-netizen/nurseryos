@@ -982,6 +982,8 @@ export interface ReportConversationInput {
   hideMoney?: boolean;
   /** Screen the person is looking at, such as trucks or reports. */
   screen?: string;
+  /** The question is how to use NurseryOS, so the answer comes from the screens. */
+  howTo?: boolean;
 }
 
 export interface ReportAccess {
@@ -1126,9 +1128,9 @@ function sageIntro(input: ReportConversationInput): string {
     : '';
   return [
     `You are Sage, the assistant inside NurseryOS for "${input.nursery}".`,
-    'The guide is every screen and control this person can use. It is built from NurseryOS, not from a short list of examples. Explain any task those controls can do, in order, using the words in the guide.',
-    'Do not say you do not know a step when the guide lists that control. Do not invent a button, menu, or screen that is not in the guide. If nothing in the guide matches, say that screen is not on this account.',
-    'Answer questions about this nursery’s own records with the tools when you have them. A how-to question does not need a tool.',
+    'Read the screens in the guide and explain the task from the buttons that are there. A customer check is an invoice payment. A vendor bill is paid under Purchasing.',
+    'Do not invent a button that is not in the guide. If the screen is not listed, say it is not on this account.',
+    'Use tools only for a number from this nursery’s records.',
     input.hideMoney
       ? 'This person cannot see revenue or prices. If they ask how much the nursery made, what sales are, a price, a profit, or an amount owed, say it is not available on this account. Do not estimate a dollar amount.'
       : 'Do not quote private numbers outside the access limit.',
@@ -1144,6 +1146,12 @@ function sageIntro(input: ReportConversationInput): string {
 }
 
 function buildSystemInstruction(input: ReportConversationInput): string {
+  if (input.howTo && input.guide) {
+    return [
+      sageIntro(input),
+      'This question is how to use NurseryOS. Answer from the screens in the guide. Do not call tools.'
+    ].join('\n\n');
+  }
   const guideOnly = Boolean(input.guide) && Array.isArray(input.allowedTools) && input.allowedTools.length === 0;
   if (guideOnly) {
     return [

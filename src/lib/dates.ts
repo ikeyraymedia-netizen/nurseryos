@@ -74,6 +74,13 @@ export function dueDateFromPaymentTerms(
   return null;
 }
 
+/** Print a YYYY-MM-DD on that calendar day. `new Date('YYYY-MM-DD')` is UTC and shows the day before in the US. */
+export function formatDateKey(dateKey: string, style: 'long' | 'short' = 'long'): string {
+  const date = parseDateKey(String(dateKey || '').slice(0, 10));
+  if (!date) return '';
+  return date.toLocaleDateString(undefined, style === 'long' ? { dateStyle: 'long' } : undefined);
+}
+
 /** Sunday (local) as YYYY-MM-DD for the week containing `date`. */
 export function startOfWeekSunday(date = new Date()): string {
   const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());

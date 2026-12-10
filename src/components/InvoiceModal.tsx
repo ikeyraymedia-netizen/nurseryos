@@ -113,7 +113,7 @@ import {
 } from '../lib/invoiceStatus';
 import jsPDF from 'jspdf';
 import { useT } from '../lib/i18n';
-import { dueDateFromPaymentTerms } from '../lib/dates';
+import { dueDateFromPaymentTerms, formatDateKey, toDateKey } from '../lib/dates';
 import {
   bumpInvoicedQuantities,
   invoicesForOrder,
@@ -237,7 +237,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const [creditLines, setCreditLines] = useState<PlantOrderItem[]>([]);
   const [dragLineId, setDragLineId] = useState<string | null>(null);
   const [salesRep, setSalesRep] = useState('');
-  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
+  const [invoiceDate, setInvoiceDate] = useState(() => toDateKey(new Date()));
   const [paymentTerms, setPaymentTerms] = useState('Net 30');
   const [dueDate, setDueDate] = useState('');
   const [taxRate, setTaxRate] = useState<number>(0);
@@ -418,18 +418,18 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         setInvoiceNumber((prev) => (prev === placeholder ? num : prev));
       });
     }
-    setInvoiceDate(
-      doc?.documentDate ||
-        details?.invoiceDate ||
-        new Date().toISOString().split('T')[0]
+    const nextInvoiceDate =
+      doc?.documentDate || details?.invoiceDate || toDateKey(new Date());
+    const nextTerms =
+      doc?.paymentTerms || details?.paymentTerms || customer?.paymentTerms || 'Net 30';
+    setInvoiceDate(nextInvoiceDate);
+    setPaymentTerms(nextTerms);
+    setDueDate(
+      dueDateFromPaymentTerms(nextInvoiceDate, nextTerms) ||
+        doc?.dueDate ||
+        details?.dueDate ||
+        ''
     );
-    setPaymentTerms(
-      doc?.paymentTerms ||
-        details?.paymentTerms ||
-        customer?.paymentTerms ||
-        'Net 30'
-    );
-    setDueDate(doc?.dueDate || details?.dueDate || '');
     setPoNumber(doc?.poNumber || details?.poNumber || '');
     setReferencedInvoiceNumber(doc?.referencedInvoiceNumber || '');
     setSalesRep(doc?.owner || order.owner || '');
@@ -1622,7 +1622,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
           <table style="width: 100%; font-size: 13px; font-family: Arial, sans-serif;">
             <tr>
               <td style="padding: 2px 0; color: #475569;"><strong>${docLabel} Date:</strong></td>
-              <td style="padding: 2px 0; text-align: right; color: #0f172a;">${new Date(invoiceDate).toLocaleDateString(undefined, { dateStyle: 'long' })}</td>
+              <td style="padding: 2px 0; text-align: right; color: #0f172a;">${formatDateKey(invoiceDate) || '—'}</td>
             </tr>${
               isEstimate
                 ? ''
@@ -1633,7 +1633,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
             </tr>
             <tr>
               <td style="padding: 2px 0; color: #475569;"><strong>Due Date:</strong></td>
-              <td style="padding: 2px 0; text-align: right; color: #0f172a; font-weight: bold;">${dueDate ? new Date(dueDate).toLocaleDateString(undefined, { dateStyle: 'long' }) : t('invoice.uponReceipt')}</td>
+              <td style="padding: 2px 0; text-align: right; color: #0f172a; font-weight: bold;">${formatDateKey(dueDate) || t('invoice.uponReceipt')}</td>
             </tr>`
             }
           </table>
@@ -1832,7 +1832,7 @@ ${nurseryName.toUpperCase()}
 Wholesale Nursery
 
 ${docLabelUpper}: ${invoiceNumberRef.current}
-Date: ${new Date(invoiceDate).toLocaleDateString(undefined, { dateStyle: 'long' })}
+Date: ${formatDateKey(invoiceDate) || '—'}
 ${poNumber.trim() ? `P.O. #: ${poNumber.trim()}\n` : ''}${
       referencedInvoiceNumber.trim()
         ? `Ref Invoice #: ${referencedInvoiceNumber.trim()}\n`
@@ -1840,7 +1840,7 @@ ${poNumber.trim() ? `P.O. #: ${poNumber.trim()}\n` : ''}${
     }${
       isCreditMemo || isEstimate
         ? ''
-        : `Terms: ${paymentTerms}\nDue Date: ${dueDate ? new Date(dueDate).toLocaleDateString(undefined, { dateStyle: 'long' }) : t('invoice.uponReceipt')}\n`
+        : `Terms: ${paymentTerms}\nDue Date: ${formatDateKey(dueDate) || t('invoice.uponReceipt')}\n`
     }
 BILL TO:
 ${billToName}
@@ -3521,7 +3521,7 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
       pdf.setFontSize(9);
       pdf.setTextColor(60, 60, 60);
       const metaLines: string[] = [
-        `Date: ${invoiceDate ? new Date(invoiceDate).toLocaleDateString() : '—'}`
+        `Date: ${formatDateKey(invoiceDate, 'short') || '—'}`
       ];
       if (poNumber.trim()) metaLines.push(`P.O. #: ${poNumber.trim()}`);
       if (isCreditMemo && referencedInvoiceNumber.trim()) {
@@ -3530,7 +3530,7 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
       if (!isCreditMemo && !isEstimate) {
         metaLines.push(`Terms: ${paymentTerms || '—'}`);
         metaLines.push(
-          `Due: ${dueDate ? new Date(dueDate).toLocaleDateString() : t('invoice.uponReceipt')}`
+          `Due: ${formatDateKey(dueDate, 'short') || t('invoice.uponReceipt')}`
         );
       }
       metaLines.forEach((line) => {
@@ -4364,7 +4364,12 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                 <input
                   type="date"
                   value={invoiceDate}
-                  onChange={(e) => setInvoiceDate(e.target.value)}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setInvoiceDate(nextDate);
+                    const nextDue = dueDateFromPaymentTerms(nextDate, paymentTerms);
+                    if (nextDue) setDueDate(nextDue);
+                  }}
                   className="w-full px-2 py-1.5 border border-gray-200 rounded-xl focus:outline-none focus:border-ink-500 bg-white font-medium"
                 />
               </div>
@@ -4375,7 +4380,12 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                 </label>
                 <select
                   value={paymentTerms}
-                  onChange={(e) => setPaymentTerms(e.target.value)}
+                  onChange={(e) => {
+                    const nextTerms = e.target.value;
+                    setPaymentTerms(nextTerms);
+                    const nextDue = dueDateFromPaymentTerms(invoiceDate, nextTerms);
+                    if (nextDue) setDueDate(nextDue);
+                  }}
                   className="w-full px-2 py-1.5 border border-gray-200 rounded-xl focus:outline-none focus:border-ink-500 bg-white font-medium"
                 >
                   <option value="Due on Receipt">Due on Receipt</option>
@@ -5296,7 +5306,7 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                   <div className="mt-4 text-left sm:text-right font-mono text-[11px] space-y-0.5">
                     <p className="text-gray-400 font-bold uppercase text-[9px] tracking-wider mb-1">{docLabel} Details</p>
                     <p className="text-gray-800">
-                      <span className="font-bold text-gray-500">Date:</span> {new Date(invoiceDate).toLocaleDateString(undefined, { dateStyle: 'long' })}
+                      <span className="font-bold text-gray-500">Date:</span> {formatDateKey(invoiceDate) || '—'}
                     </p>
                     {poNumber.trim() && (
                       <p className="text-gray-800">
@@ -5315,7 +5325,7 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                       <span className="font-bold text-gray-500">Terms:</span> <span className="font-bold text-ink-800">{paymentTerms}</span>
                     </p>
                     <p className="text-gray-800">
-                      <span className="font-bold text-gray-500">Due Date:</span> <span className="font-bold">{dueDate ? new Date(dueDate).toLocaleDateString(undefined, { dateStyle: 'long' }) : t('invoice.uponReceipt')}</span>
+                      <span className="font-bold text-gray-500">Due Date:</span> <span className="font-bold">{formatDateKey(dueDate) || t('invoice.uponReceipt')}</span>
                     </p>
                       </>
                     )}

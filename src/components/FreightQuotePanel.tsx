@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { auth } from '../firebase';
-import { FreightQuoteReply, FreightQuoteStop, FREIGHT_COMMODITIES, FREIGHT_QUOTE_LINK, cityState, formatQuoteDay, formatQuoteTime, freightCommodity, freightRequestEmail, needsTreeTarp, nextQuoteDay, sameAddress } from '../lib/freightQuote';
+import { FreightQuoteReply, FreightQuoteStop, FREIGHT_COMMODITIES, FREIGHT_QUOTE_LINK, cityState, formatQuoteDay, formatQuoteTime, freightCommodity, freightQuoteNotes, freightRequestEmail, needsTreeTarp, nextQuoteDay, sameAddress } from '../lib/freightQuote';
 import { isDirectShipBoardTruckId } from '../lib/orderVisibility';
 
 interface FreightQuoteRequest {
@@ -17,6 +17,7 @@ interface FreightQuoteRequest {
   totalWeightLbs: number;
   commodity?: string;
   treeTarp?: boolean;
+  notes?: string;
   quotes: FreightQuoteReply[];
   chosenQuoteId: string | null;
   emailedTo?: string[];
@@ -120,6 +121,7 @@ export const FreightQuotePanel: React.FC<{
     { customer: string; address: string; deliveryDate: string; deliveryTime: string; cutoffTime: string }[]
   >([]);
   const [pickupTime, setPickupTime] = useState('');
+  const [notes, setNotes] = useState('');
   const [pendingReset, setPendingReset] = useState<'' | 'choice' | 'quotes'>('');
   const [rejectingId, setRejectingId] = useState('');
   const [rejectReason, setRejectReason] = useState('');
@@ -143,6 +145,7 @@ export const FreightQuotePanel: React.FC<{
     pickups: string[];
     stops: { customer: string; address: string; deliveryDate: string; deliveryTime: string; cutoffTime: string }[];
     pickupTime: string;
+    notes: string;
     subject: string;
     text: string;
   } | null>(null);
@@ -198,6 +201,7 @@ export const FreightQuotePanel: React.FC<{
     setCommodity(freightCommodity(request?.commodity));
     setTreeTarp(needsTreeTarp(request?.commodity, request?.treeTarp));
     setPickupTime('');
+    setNotes(freightQuoteNotes(request?.notes));
     setDropRows([]);
     setQuoteMeta(null);
     setPickupError('');
@@ -286,6 +290,7 @@ export const FreightQuotePanel: React.FC<{
       stops: preview.stops,
       weightLabel: preview.weightLabel,
       pickupTime: preview.pickupTime,
+      notes: preview.notes,
       url
     });
 
@@ -310,6 +315,7 @@ export const FreightQuotePanel: React.FC<{
       pickups,
       stops: dropRows,
       pickupTime,
+      notes: freightQuoteNotes(notes),
       subject: '',
       text: ''
     };
@@ -340,6 +346,7 @@ export const FreightQuotePanel: React.FC<{
           commodity: emailPreview.commodity,
           treeTarp: emailPreview.treeTarp,
           pickupTime: emailPreview.pickupTime,
+          notes: emailPreview.notes,
           stops: emailPreview.stops,
           subject: emailPreview.subject,
           text: emailPreview.text
@@ -952,6 +959,21 @@ export const FreightQuotePanel: React.FC<{
                 </span>
               </label>
             )}
+            <label className="mt-4 block text-xs font-bold uppercase tracking-wide text-ink-700" htmlFor="freight-quote-notes">
+              Notes <span className="font-normal normal-case tracking-normal text-gray-500">optional</span>
+              <textarea
+                id="freight-quote-notes"
+                rows={4}
+                maxLength={1000}
+                value={notes}
+                placeholder="Anything the carrier needs to know before they quote"
+                onChange={(event) => setNotes(event.target.value)}
+                className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm font-normal normal-case tracking-normal text-gray-900"
+              />
+              <span className="mt-1 block font-normal normal-case tracking-normal text-gray-500">
+                Carriers see this on the quote.
+              </span>
+            </label>
             {pickupError && <p className="mt-3 text-xs font-semibold text-red-700">{pickupError}</p>}
             <div className="mt-5 flex justify-end gap-2">
               <button

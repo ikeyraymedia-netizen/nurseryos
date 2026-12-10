@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightRejectionEmail, freightRejectionReason, freightRepNotice, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, quoteWeightLabel, salesRepsForTruck, totalStopWeight } from './freightQuote.ts';
+import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightRejectionEmail, freightRejectionReason, freightRepNotice, freightQuoteNotes, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, quoteWeightLabel, salesRepsForTruck, totalStopWeight } from './freightQuote.ts';
 
 test('city and state come from the last address line', () => {
   assert.equal(cityState('11428 US 165\nForest Hill, LA 71430'), 'Forest Hill, LA');
@@ -127,6 +127,20 @@ test('quote request email shows the drops and any pickup or drop time', () => {
   assert.equal(nextQuoteDay('2026-12-07'), '2026-12-08');
   assert.equal(nextQuoteDay('2026-12-31'), '2027-01-01');
   assert.match(mail.text, new RegExp(FREIGHT_QUOTE_LINK.replace(/[{}]/g, '\\$&')));
+  assert.doesNotMatch(mail.text, /^Notes$/m);
+});
+
+test('quote request email includes carrier notes when the nursery typed them', () => {
+  const mail = freightRequestEmail({
+    nurseryName: 'Bayou State Plant Co',
+    truckName: 'Green Goods',
+    loadingDate: '2026-12-08',
+    notes: '  Call the yard before 7. Driver needs a tarp.  ',
+    url: 'https://nurseryos.app/quote/abc'
+  });
+  assert.equal(freightQuoteNotes('  Call the yard before 7. Driver needs a tarp.  '), 'Call the yard before 7. Driver needs a tarp.');
+  assert.equal(freightQuoteNotes('x'.repeat(1200)).length, 1000);
+  assert.match(mail.text, /Notes\nCall the yard before 7\. Driver needs a tarp\./);
 });
 
 test('using a rate writes the booking email', () => {

@@ -358,6 +358,7 @@ export function freightRequestEmail(input: {
   }[];
   weightLabel?: string;
   pickupTime?: string;
+  notes?: string;
   url: string;
 }): { subject: string; text: string } {
   const when = isQuoteDate(input.loadingDate) ? formatQuoteDay(input.loadingDate) : '';
@@ -401,6 +402,7 @@ export function freightRequestEmail(input: {
     input.treeTarp ? 'Driver needs a tree tarp.' : '',
     input.weightLabel?.trim() ? `Weight: ${input.weightLabel.trim()}` : ''
   ].filter(Boolean);
+  const notes = freightQuoteNotes(input.notes);
   const nursery = input.nurseryName.trim() || 'Nursery';
   const brand = /Co$/i.test(nursery) ? `${nursery}.` : nursery;
   const subject = [brand, 'Freight Quote', input.truckType?.trim(), input.truckName.trim()]
@@ -414,12 +416,21 @@ export function freightRequestEmail(input: {
     facts.join('\n'),
     ['Pickups', pickupWhen ? `${pickupWhen}.` : '', ...pickupLines].filter(Boolean).join('\n\n'),
     dropLines.length ? ['Drops', ...dropLines].join('\n\n') : '',
+    notes ? `Notes\n${notes}` : '',
     'Enter your rate here:',
     input.url
   ]
     .filter(Boolean)
     .join('\n\n');
   return { subject, text };
+}
+
+/** Notes the nursery wants the carrier to see before quoting. */
+export function freightQuoteNotes(value: unknown): string {
+  return String(value || '')
+    .replace(/\u0000/g, '')
+    .trim()
+    .slice(0, 1000);
 }
 
 export function freightRejectionReason(value: unknown): string {

@@ -5,6 +5,7 @@ import {
   freightAcceptanceEmail,
   freightRejectionEmail,
   freightRejectionReason,
+  freightQuoteNotes,
   freightRequestEmail,
   freightCarrierDrafts,
   freightCommodity,
@@ -216,6 +217,7 @@ function publicPayload(docId: string, data: Record<string, unknown>, url: string
     loadingDate: String(data.loadingDate || ''),
     commodity: freightCommodity(data.commodity),
     treeTarp: needsTreeTarp(data.commodity, data.treeTarp),
+    notes: freightQuoteNotes(data.notes),
     nurseryName: String(data.nurseryName || ''),
     pickup: shown[0] || '',
     pickups: shown,
@@ -288,6 +290,7 @@ function requestMailFrom(input: {
   pickups: string[];
   stops: FreightQuoteStop[];
   pickupTime: string;
+  notes?: string;
   url: string;
 }): { subject: string; text: string } {
   return freightRequestEmail({
@@ -301,6 +304,7 @@ function requestMailFrom(input: {
     stops: input.stops,
     weightLabel: quoteWeightLabel(input.truckType),
     pickupTime: input.pickupTime,
+    notes: input.notes,
     url: input.url
   });
 }
@@ -340,6 +344,7 @@ function quotePage(input: {
   loadingDate: string;
   commodity: string;
   treeTarp: boolean;
+  notes?: string;
   pickups: string[];
   pickupTime?: string;
   deliveryTime?: string;
@@ -528,6 +533,7 @@ function quotePage(input: {
       ${deliveryClock ? `<p class="meta">Delivery time: ${escapeHtml(deliveryClock)}</p>` : ''}
       ${weightLabel ? `<p class="weight">${escapeHtml(weightLabel)}</p>` : ''}
     </section>
+    ${input.notes ? `<section class="card"><p class="kicker">Notes</p><p class="meta">${escapeHtml(input.notes).replaceAll('\n', '<br />')}</p></section>` : ''}
     ${booking}
     ${quoteForm}
   </main>
@@ -642,6 +648,7 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
           requestedDeliveryTime: deliveryTime,
           commodity,
           treeTarp,
+          notes: freightQuoteNotes(req.body?.notes),
           createdAt: existing?.data()?.createdAt || now,
           updatedAt: now,
           quotes: asReplies(existing?.data()?.quotes),
@@ -667,6 +674,7 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
             pickups,
             stops,
             pickupTime,
+            notes: freightQuoteNotes(req.body?.notes),
             url
           })
         });
@@ -1003,6 +1011,7 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
           loadingDate: String(data.loadingDate || ''),
           commodity: freightCommodity(data.commodity),
           treeTarp: needsTreeTarp(data.commodity, data.treeTarp),
+          notes: freightQuoteNotes(data.notes),
           pickups: publicPayload(token, data, '').pickups,
           pickupTime: optionalQuoteTime(data.requestedPickupTime),
           deliveryTime: optionalQuoteTime(data.requestedDeliveryTime),
@@ -1036,6 +1045,7 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
           loadingDate: String(data.loadingDate || ''),
           commodity: freightCommodity(data.commodity),
           treeTarp: needsTreeTarp(data.commodity, data.treeTarp),
+          notes: freightQuoteNotes(data.notes),
           pickups: publicPayload(token, data, '').pickups,
           pickupTime: optionalQuoteTime(data.requestedPickupTime),
           deliveryTime: optionalQuoteTime(data.requestedDeliveryTime),

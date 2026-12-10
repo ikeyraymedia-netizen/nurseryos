@@ -555,11 +555,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         }
       ];
     };
-    const hasSavedItems = Boolean(doc?.items?.length);
-    const seededDraftLines =
-      type === 'credit_memo' || type === 'estimate' || (type === 'invoice' && hasSavedItems)
-        ? seedDraftLines()
-        : [];
+    const seededDraftLines = seedDraftLines();
 
     setCreditLines(seededDraftLines);
 
@@ -811,10 +807,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
 
   const isCreditMemo = documentType === 'credit_memo';
   const isEstimate = documentType === 'estimate';
-  const activeSavedDoc = existingDocument || fetchedDocument || liveDocument;
-  /** Estimates, credit memos, and saved invoices allow add/edit/remove plant lines. */
-  const canEditLines =
-    isCreditMemo || isEstimate || (documentType === 'invoice' && Boolean(activeSavedDoc?.id));
+  /** Prices and plant lines can be changed as soon as Create invoice opens. */
+  const canEditLines = true;
   /** Invoices can drop a line even before the first save, including loaded plants. */
   const canRemoveLines = canEditLines || documentType === 'invoice';
   const docLabel =
@@ -3858,7 +3852,7 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
       tenantId
     }).then((num) => setInvoiceNumber((prev) => (prev === placeholder ? num : prev)));
     setSaveSuccess(false);
-    if (type === 'credit_memo' || type === 'estimate') {
+    if (type === 'credit_memo' || type === 'estimate' || type === 'invoice') {
       setCreditLines((prev) => {
         if (prev.length > 0) return prev;
         if (order.items.length > 0 && !order.id.startsWith('preview-new-')) {

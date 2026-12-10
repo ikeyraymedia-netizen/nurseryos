@@ -137,7 +137,13 @@ const en = {
     shippedCount: '{{count}} shipped',
     refresh: 'Refresh',
     refreshing: 'Refreshing…',
-    refreshHint: 'Reload NurseryOS (use after updates on the home-screen app)'
+    refreshHint: 'Reload NurseryOS (use after updates on the home-screen app)',
+    shareLive: 'Share screen',
+    shareHint: 'NurseryOS can open this workspace with you for two hours. Turn it off any time.',
+    stopSharing: 'Stop sharing',
+    shareUntil: 'NurseryOS can open this workspace with you until {{time}}.',
+    shareViewing: 'This nursery shared its workspace with you. You are both in it. They can stop it at any time.',
+    shareFailed: 'Could not change sharing.'
   },
   nav: {
     orders: 'Orders',

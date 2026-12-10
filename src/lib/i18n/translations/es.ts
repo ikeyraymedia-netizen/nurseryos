@@ -143,7 +143,13 @@ const es: TranslationDict = {
     shippedCount: '{{count}} enviados',
     refresh: 'Actualizar',
     refreshing: 'Actualizando…',
-    refreshHint: 'Recargar NurseryOS (use después de actualizaciones en la app de inicio)'
+    refreshHint: 'Recargar NurseryOS (use después de actualizaciones en la app de inicio)',
+    shareLive: 'Compartir pantalla',
+    shareHint: 'NurseryOS puede abrir este espacio con usted durante dos horas. Puede apagarlo cuando quiera.',
+    stopSharing: 'Dejar de compartir',
+    shareUntil: 'NurseryOS puede abrir este espacio con usted hasta {{time}}.',
+    shareViewing: 'Este vivero compartió su espacio con usted. Ambos están dentro. Ellos pueden detenerlo cuando quieran.',
+    shareFailed: 'No se pudo cambiar el uso compartido.'
   },
   nav: {
     orders: 'Pedidos',

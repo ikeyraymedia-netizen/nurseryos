@@ -135,6 +135,34 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isPlatformAdmin == true;
     }
 
+    // A nursery admin started a live share. The seller can use the workspace until it expires.
+    // The seller cannot start this. Only an owner or admin of that nursery can.
+    function supportSessionActive(tenantId) {
+      return isPlatformAdmin()
+        && exists(/databases/$(database)/documents/tenants/$(tenantId)/supportSession/current)
+        && get(/databases/$(database)/documents/tenants/$(tenantId)/supportSession/current).data.active == true
+        && get(/databases/$(database)/documents/tenants/$(tenantId)/supportSession/current).data.expiresAt > request.time;
+    }
+
+    function validWorkspaceShare() {
+      return request.resource.data.keys().hasAll(['active', 'startedBy', 'startedByName', 'startedAt', 'expiresAt'])
+        && request.resource.data.keys().hasOnly(['active', 'startedBy', 'startedByName', 'startedAt', 'expiresAt'])
+        && request.resource.data.active is bool
+        && request.resource.data.startedBy == request.auth.uid
+        && request.resource.data.startedByName is string
+        && request.resource.data.startedByName.size() > 0
+        && request.resource.data.startedByName.size() < 80
+        && request.resource.data.startedAt is string
+        && request.resource.data.expiresAt is timestamp
+        && (
+          request.resource.data.active == false
+          || (
+            request.resource.data.expiresAt > request.time
+            && request.resource.data.expiresAt <= request.time + duration.value(3, 'h')
+          )
+        );
+    }
+
     match /users/{userId} {
       allow read: if signedIn() && request.auth.uid == userId;
       // Clients may manage their own profile but cannot grant themselves platform admin.
@@ -239,40 +267,53 @@ service cloud.firestore {
           );
       }
 
+      match /supportSession/{sessionId} {
+        allow read: if isAdminOrOwner(tenantId) || isPlatformAdmin();
+        allow create, update: if isAdminOrOwner(tenantId)
+          && sessionId == 'current'
+          && validWorkspaceShare();
+        allow delete: if false;
+      }
+
       match /orders/{docId} {
-        allow read: if canReadOrder(tenantId, resource.data);
-        allow create: if (canWriteOps(tenantId) || isSales(tenantId))
-          && (isAdminOrOwner(tenantId) || request.resource.data.get('directShip', false) != true);
-        allow delete: if canWriteOps(tenantId);
-        allow update: if (canWriteOps(tenantId) || canEditOrderLines(tenantId))
-          && (isAdminOrOwner(tenantId) || directShipUnchanged() || directShipStaysOff());
+        allow read: if canReadOrder(tenantId, resource.data) || supportSessionActive(tenantId);
+        allow create: if (
+            (canWriteOps(tenantId) || isSales(tenantId))
+            && (isAdminOrOwner(tenantId) || request.resource.data.get('directShip', false) != true)
+          ) || supportSessionActive(tenantId);
+        allow delete: if canWriteOps(tenantId) || supportSessionActive(tenantId);
+        allow update: if (
+            (canWriteOps(tenantId) || canEditOrderLines(tenantId))
+            && (isAdminOrOwner(tenantId) || directShipUnchanged() || directShipStaysOff())
+          ) || supportSessionActive(tenantId);
       }
 
       match /trucks/{docId} {
-        allow read: if canReadReportsData(tenantId);
-        allow create: if canWriteOps(tenantId) || isSupervisor(tenantId) || isSales(tenantId);
-        allow delete: if canWriteOps(tenantId);
-        allow update: if canWriteOps(tenantId) || canEditOrderLines(tenantId);
+        allow read: if canReadReportsData(tenantId) || supportSessionActive(tenantId);
+        allow create: if canWriteOps(tenantId) || isSupervisor(tenantId) || isSales(tenantId) || supportSessionActive(tenantId);
+        allow delete: if canWriteOps(tenantId) || supportSessionActive(tenantId);
+        allow update: if canWriteOps(tenantId) || canEditOrderLines(tenantId) || supportSessionActive(tenantId);
       }
 
       match /containerWeights/{docId} {
-        allow read: if canReadOps(tenantId) || isField(tenantId);
-        allow write: if canWriteOps(tenantId);
+        allow read: if canReadOps(tenantId) || isField(tenantId) || supportSessionActive(tenantId);
+        allow write: if canWriteOps(tenantId) || supportSessionActive(tenantId);
       }
 
       match /truckTypes/{docId} {
-        allow read: if canReadReportsData(tenantId) || isField(tenantId);
-        allow write: if canWriteOps(tenantId);
+        allow read: if canReadReportsData(tenantId) || isField(tenantId) || supportSessionActive(tenantId);
+        allow write: if canWriteOps(tenantId) || supportSessionActive(tenantId);
       }
 
       match /inventory/{docId} {
-        allow read: if isAdminOrOwner(tenantId) || isField(tenantId) || isLoader(tenantId) || isSupervisor(tenantId) || isSales(tenantId);
-        allow create, delete: if isAdminOrOwner(tenantId) || isField(tenantId) || isSupervisor(tenantId);
+        allow read: if isAdminOrOwner(tenantId) || isField(tenantId) || isLoader(tenantId) || isSupervisor(tenantId) || isSales(tenantId) || supportSessionActive(tenantId);
+        allow create, delete: if isAdminOrOwner(tenantId) || isField(tenantId) || isSupervisor(tenantId) || supportSessionActive(tenantId);
         allow update: if isAdminOrOwner(tenantId) || isField(tenantId) || isSupervisor(tenantId)
           || (
             isLoader(tenantId)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quantityAvailable', 'dateUpdated'])
-          );
+          )
+          || supportSessionActive(tenantId);
       }
 
       match /integrations/{integrationId} {
@@ -281,63 +322,64 @@ service cloud.firestore {
       }
 
       match /customers/{docId} {
-        allow read: if canManageCustomersAndDocs(tenantId);
-        allow create, update, delete: if canManageCustomersAndDocs(tenantId);
+        allow read: if canManageCustomersAndDocs(tenantId) || supportSessionActive(tenantId);
+        allow create, update, delete: if canManageCustomersAndDocs(tenantId) || supportSessionActive(tenantId);
       }
 
       match /documents/{docId} {
-        allow read: if canManageCustomersAndDocs(tenantId);
-        allow create, update, delete: if canManageCustomersAndDocs(tenantId);
+        allow read: if canManageCustomersAndDocs(tenantId) || supportSessionActive(tenantId);
+        allow create, update, delete: if canManageCustomersAndDocs(tenantId) || supportSessionActive(tenantId);
       }
 
       match /vendors/{docId} {
-        allow read: if canReadSourcing(tenantId);
-        allow create, update, delete: if canManagePurchasingWrite(tenantId);
+        allow read: if canReadSourcing(tenantId) || supportSessionActive(tenantId);
+        allow create, update, delete: if canManagePurchasingWrite(tenantId) || supportSessionActive(tenantId);
       }
 
       match /purchaseOrders/{docId} {
-        allow read: if canManagePurchasing(tenantId);
-        allow create, delete: if canManagePurchasingWrite(tenantId);
-        allow update: if canManagePurchasingWrite(tenantId) || canReceivePurchasing(tenantId);
+        allow read: if canManagePurchasing(tenantId) || supportSessionActive(tenantId);
+        allow create, delete: if canManagePurchasingWrite(tenantId) || supportSessionActive(tenantId);
+        allow update: if canManagePurchasingWrite(tenantId) || canReceivePurchasing(tenantId) || supportSessionActive(tenantId);
       }
 
       match /vendorBills/{docId} {
-        allow read: if canManagePurchasing(tenantId);
-        allow create, update, delete: if canManagePurchasingWrite(tenantId);
+        allow read: if canManagePurchasing(tenantId) || supportSessionActive(tenantId);
+        allow create, update, delete: if canManagePurchasingWrite(tenantId) || supportSessionActive(tenantId);
       }
 
       match /bankFeedTransactions/{docId} {
-        allow read: if canManagePurchasing(tenantId);
-        allow create, update, delete: if canManagePurchasingWrite(tenantId);
+        allow read: if canManagePurchasing(tenantId) || supportSessionActive(tenantId);
+        allow create, update, delete: if canManagePurchasingWrite(tenantId) || supportSessionActive(tenantId);
       }
 
       match /vendorAvailabilityLines/{docId} {
-        allow read: if canReadSourcing(tenantId);
-        allow create, update, delete: if canWriteSourcing(tenantId);
+        allow read: if canReadSourcing(tenantId) || supportSessionActive(tenantId);
+        allow create, update, delete: if canWriteSourcing(tenantId) || supportSessionActive(tenantId);
       }
 
       match /restoreBin/{itemId} {
-        allow read, delete: if isAdminOrOwner(tenantId);
-        allow create: if canManageCustomersAndDocs(tenantId);
+        allow read, delete: if isAdminOrOwner(tenantId) || supportSessionActive(tenantId);
+        allow create: if canManageCustomersAndDocs(tenantId) || supportSessionActive(tenantId);
         allow update: if false;
       }
 
       match /auditLog/{eventId} {
-        allow read: if isAdminOrOwner(tenantId) || isOffice(tenantId) || isSales(tenantId);
-        allow create: if isMember(tenantId);
+        allow read: if isAdminOrOwner(tenantId) || isOffice(tenantId) || isSales(tenantId) || supportSessionActive(tenantId);
+        allow create: if isMember(tenantId) || supportSessionActive(tenantId);
         allow update, delete: if false;
       }
 
       match /tasks/{taskId} {
-        allow read: if isMember(tenantId);
-        allow create, delete: if isAdminOrOwner(tenantId) || isSupervisor(tenantId) || isCrewLeader(tenantId);
+        allow read: if isMember(tenantId) || supportSessionActive(tenantId);
+        allow create, delete: if isAdminOrOwner(tenantId) || isSupervisor(tenantId) || isCrewLeader(tenantId) || supportSessionActive(tenantId);
         allow update: if isAdminOrOwner(tenantId) || isSupervisor(tenantId) || isCrewLeader(tenantId)
           || (
             isMember(tenantId)
             && resource.data.assigneeUserId == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys()
                  .hasOnly(['completed', 'completedAt', 'completedByUserId', 'updatedAt'])
-          );
+          )
+          || supportSessionActive(tenantId);
       }
     }
   }

@@ -57,6 +57,7 @@ import { setVendorsTenant } from '../lib/vendors';
 import { setPurchasingTenant } from '../lib/purchasing';
 import { setBankFeedTenant } from '../lib/bankFeed';
 import { setVendorAvailabilityTenant } from '../lib/vendorAvailability';
+import { readSupportSession, shareIsLive, supportMember } from '../lib/supportSession';
 import { BrandLogo } from './BrandLogo';
 import { bootstrapWorkspaceUrl } from '../lib/workspaceUrl';
 import { AuthPanel, WelcomePage } from './WelcomePage';
@@ -74,8 +75,10 @@ interface AuthSession {
   profile: UserProfile;
   tenant: Tenant | null;
   member: TenantMember | null;
+  supportAccess: boolean;
   locale: AppLocale;
   onRefreshTenant: () => Promise<void>;
+  onRefreshSession: () => Promise<void>;
   onUpdateLocale: (locale: AppLocale) => Promise<void>;
 }
 
@@ -120,6 +123,7 @@ export function AuthGate({ children }: AuthGateProps) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [member, setMember] = useState<TenantMember | null>(null);
+  const [supportAccess, setSupportAccess] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [authPanel, setAuthPanel] = useState<AuthPanel>('signin');
   const [signInWithInvite, setSignInWithInvite] = useState(false);
@@ -230,6 +234,7 @@ export function AuthGate({ children }: AuthGateProps) {
       setProfile(null);
       setTenant(null);
       setMember(null);
+      setSupportAccess(false);
       clearTenantContexts();
       setAuthReady(true);
       return false;
@@ -241,6 +246,7 @@ export function AuthGate({ children }: AuthGateProps) {
         setProfile(nextProfile);
         setTenant(null);
         setMember(null);
+        setSupportAccess(false);
         clearTenantContexts();
         try {
           await applySecuritySession(nextUser, rotate);
@@ -257,6 +263,7 @@ export function AuthGate({ children }: AuthGateProps) {
       setProfile(null);
       setTenant(null);
       setMember(null);
+      setSupportAccess(false);
       clearTenantContexts();
       setAuthReady(true);
       return false;
@@ -267,10 +274,37 @@ export function AuthGate({ children }: AuthGateProps) {
     if (loadGen !== authLoadGenRef.current) return false;
 
     if (!nextTenant || !nextMember) {
+      if (isPlatformAdmin && nextTenant) {
+        let share = null;
+        try {
+          share = await readSupportSession(nextTenant.id);
+        } catch {
+          share = null;
+        }
+        if (loadGen !== authLoadGenRef.current) return false;
+        if (shareIsLive(share)) {
+          setProfile(nextProfile);
+          setTenant(nextTenant);
+          setMember(supportMember(nextUser.uid, nextUser.email || ''));
+          setSupportAccess(true);
+          bindTenantContexts(nextTenant.id);
+          try {
+            await applySecuritySession(nextUser, rotate, nextTenant.mfaRequired !== false);
+          } catch (err) {
+            setBootError(err instanceof Error ? err.message : 'Sign in again.');
+            setSecurityBlocked(true);
+            setAuthReady(true);
+            return false;
+          }
+          setAuthReady(true);
+          return true;
+        }
+      }
       if (isPlatformAdmin) {
         setProfile(nextProfile);
         setTenant(null);
         setMember(null);
+        setSupportAccess(false);
         clearTenantContexts();
         try {
           await applySecuritySession(nextUser, rotate);
@@ -287,6 +321,7 @@ export function AuthGate({ children }: AuthGateProps) {
       setProfile(null);
       setTenant(null);
       setMember(null);
+      setSupportAccess(false);
       clearTenantContexts();
       setAuthReady(true);
       return false;
@@ -298,6 +333,7 @@ export function AuthGate({ children }: AuthGateProps) {
     setProfile(nextProfile);
     setTenant(resolvedTenant);
     setMember(nextMember);
+    setSupportAccess(false);
     bindTenantContexts(resolvedTenant.id);
     try {
       await applySecuritySession(nextUser, rotate, resolvedTenant.mfaRequired !== false);
@@ -344,6 +380,7 @@ export function AuthGate({ children }: AuthGateProps) {
         setProfile(null);
         setTenant(null);
         setMember(null);
+        setSupportAccess(false);
         clearTenantContexts();
         setAuthReady(true);
         return;
@@ -378,6 +415,7 @@ export function AuthGate({ children }: AuthGateProps) {
       profile,
       tenant,
       member,
+      supportAccess,
       locale: normalizeLocale(profile.locale ?? guestLocale),
       onRefreshTenant: async () => {
         if (!profile.activeTenantId) return;
@@ -407,9 +445,12 @@ export function AuthGate({ children }: AuthGateProps) {
         }
         clearTenantContexts();
         await logOut();
+      },
+      onRefreshSession: async () => {
+        if (user) await hydrateSession(user);
       }
     };
-  }, [user, profile, tenant, member, guestLocale, securityStrict]);
+  }, [user, profile, tenant, member, supportAccess, guestLocale, securityStrict]);
 
   useEffect(() => {
     if (!securityStrict || !session) return;

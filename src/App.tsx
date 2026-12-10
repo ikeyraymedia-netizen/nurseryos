@@ -29,7 +29,7 @@ import {
   initializeDefaultWeightsIfNeeded
 } from './lib/db';
 import { subscribeToCustomers } from './lib/customers';
-import { getPermissionsForMember } from './lib/permissions';
+import { getPermissionsForMember, memberHasRole } from './lib/permissions';
 import { applyModuleGates, tenantHasAnyWorkspace } from './lib/modules';
 import { tenantCalledInEnabled } from './lib/calledIn';
 import { listAllDocuments, subscribeToDocuments } from './lib/documents';
@@ -61,7 +61,15 @@ import {
 import { confirmInvoicePayment } from './lib/stripe';
 import { cardFeePilotTenant } from './lib/cardFee';
 import { PlatformDashboard } from './components/PlatformDashboard';
-import { resolveNurseryRemittanceAddress, resolveNurseryShippingAddress } from './lib/tenants';
+import { resolveNurseryRemittanceAddress, resolveNurseryShippingAddress, getTenant, getTenantMembership, setActiveTenantForUser, clearActiveTenantForUser } from './lib/tenants';
+import {
+  readSupportSession,
+  setWorkspaceShare,
+  shareExpiresAtMillis,
+  shareIsLive,
+  subscribeSupportSession,
+  WorkspaceShare
+} from './lib/supportSession';
 import { resolveNurseryLogoSrc } from './lib/nurseryBranding';
 import { AppLocale, useT } from './lib/i18n';
 import { initPushNotifications } from './lib/pushNotifications';
@@ -373,7 +381,9 @@ function NurseryApp({
   onSignOutAll,
   onRefreshTenant,
   onUpdateLocale,
-  onBackToSeller
+  onBackToSeller,
+  supportAccess = false,
+  onSupportEnded
 }: {
   tenant: Tenant;
   member: TenantMember;
@@ -386,10 +396,62 @@ function NurseryApp({
   onRefreshTenant?: () => Promise<void>;
   onUpdateLocale: (locale: AppLocale) => Promise<void>;
   onBackToSeller?: () => void;
+  supportAccess?: boolean;
+  onSupportEnded?: () => void;
 }) {
   const t = useT();
   const [tenant, setTenant] = useState(tenantProp);
   const [memberState, setMemberState] = useState(member);
+  const [workspaceShare, setWorkspaceShareState] = useState<WorkspaceShare | null>(null);
+  const [workspaceShareBusy, setWorkspaceShareBusy] = useState(false);
+  const [workspaceShareError, setWorkspaceShareError] = useState<string | null>(null);
+  const supportEndedRef = useRef(false);
+  const canShareWorkspace =
+    !supportAccess && (memberHasRole(memberState, 'owner') || memberHasRole(memberState, 'admin'));
+
+  useEffect(() => {
+    return subscribeSupportSession(tenant.id, (share) => {
+      setWorkspaceShareState(share);
+    });
+  }, [tenant.id]);
+
+  useEffect(() => {
+    if (!supportAccess || !workspaceShare || shareIsLive(workspaceShare) || supportEndedRef.current) return;
+    supportEndedRef.current = true;
+    onSupportEnded?.();
+  }, [supportAccess, workspaceShare, onSupportEnded]);
+
+  async function toggleWorkspaceShare() {
+    if (!canShareWorkspace || workspaceShareBusy) return;
+    setWorkspaceShareBusy(true);
+    setWorkspaceShareError(null);
+    try {
+      await setWorkspaceShare({
+        tenantId: tenant.id,
+        uid: userId,
+        name: memberState.displayName || userEmail,
+        active: !shareIsLive(workspaceShare)
+      });
+    } catch (err) {
+      setWorkspaceShareError(err instanceof Error ? err.message : t('header.shareFailed'));
+    } finally {
+      setWorkspaceShareBusy(false);
+    }
+  }
+
+  const shareLive = shareIsLive(workspaceShare);
+  const shareNote = workspaceShareError
+    ? workspaceShareError
+    : supportAccess
+      ? t('header.shareViewing')
+      : shareLive && workspaceShare
+        ? t('header.shareUntil', {
+            time: new Date(shareExpiresAtMillis(workspaceShare.expiresAt)).toLocaleTimeString([], {
+              hour: 'numeric',
+              minute: '2-digit'
+            })
+          })
+        : null;
   const nurseryAddress = resolveNurseryShippingAddress(tenant);
   const nurseryRemittanceAddress = resolveNurseryRemittanceAddress(tenant);
   const nurseryLogoSrc = resolveNurseryLogoSrc(tenant);
@@ -404,10 +466,11 @@ function NurseryApp({
     void initPushNotifications();
   }, [userId, tenant.id]);
 
-  const permissions = useMemo(
-    () => applyModuleGates(getPermissionsForMember(memberState), tenant),
-    [memberState, tenant]
-  );
+  const permissions = useMemo(() => {
+    const next = applyModuleGates(getPermissionsForMember(memberState), tenant);
+    if (!supportAccess) return next;
+    return { ...next, canViewStripeDashboard: false };
+  }, [memberState, tenant, supportAccess]);
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [trucks, setTrucks] = useState<TruckType[]>([]);
   const [containerWeights, setContainerWeights] = useState<ContainerWeight[]>([]);
@@ -986,6 +1049,7 @@ function NurseryApp({
             permissions.canManageTeam ? () => setShowTeamManager(true) : undefined
           }
           onBackToSeller={onBackToSeller}
+          workspaceShareNote={shareNote}
         />
         <div className="flex-1 flex items-center justify-center p-6">
           <div className="max-w-md w-full rounded-2xl border border-amber-200 bg-white shadow-sm p-6 text-center">
@@ -1009,6 +1073,10 @@ function NurseryApp({
             onMemberUpdated={setMemberState}
             onTenantUpdated={onRefreshTenant}
             canManageStripe={permissions.canManageStripe}
+            onToggleWorkspaceShare={canShareWorkspace ? () => void toggleWorkspaceShare() : undefined}
+            workspaceShareLive={shareLive}
+            workspaceShareBusy={workspaceShareBusy}
+            workspaceShareNote={shareNote}
             onOpenWeights={
               permissions.canEditWeights
                 ? () => {
@@ -1066,6 +1134,7 @@ function NurseryApp({
             onManageTeam={permissions.canManageTeam ? () => setShowTeamManager(true) : undefined}
             onManagePackages={undefined}
             onBackToSeller={onBackToSeller}
+            workspaceShareNote={shareNote}
           />
           <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-4">
             <div className="flex bg-slate-200/80 p-1.5 rounded-2xl gap-1 border border-slate-300/70 shadow-inner max-w-md">
@@ -1149,6 +1218,10 @@ function NurseryApp({
             onMemberUpdated={setMemberState}
             onTenantUpdated={onRefreshTenant}
             canManageStripe={permissions.canManageStripe}
+            onToggleWorkspaceShare={canShareWorkspace ? () => void toggleWorkspaceShare() : undefined}
+            workspaceShareLive={shareLive}
+            workspaceShareBusy={workspaceShareBusy}
+            workspaceShareNote={shareNote}
             onOpenWeights={
               permissions.canEditWeights
                 ? () => {
@@ -1213,6 +1286,7 @@ function NurseryApp({
           onManageTeam={permissions.canManageTeam ? () => setShowTeamManager(true) : undefined}
           onManagePackages={undefined}
           onBackToSeller={onBackToSeller}
+          workspaceShareNote={shareNote}
         />
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
           <TasksWorkspace
@@ -1265,10 +1339,11 @@ function NurseryApp({
         onSignOut={onSignOut}
         onSignOutAll={onSignOutAll}
         onNotificationSettings={() => setShowPushSettings(true)}
+          onAskSage={() => setAskSageOpen(true)}
         onManageTeam={permissions.canManageTeam ? () => setShowTeamManager(true) : undefined}
-        onAskSage={() => setAskSageOpen(true)}
         onManagePackages={undefined}
         onBackToSeller={onBackToSeller}
+        workspaceShareNote={shareNote}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col lg:flex-row gap-6">
@@ -1715,6 +1790,10 @@ function NurseryApp({
           onMemberUpdated={setMemberState}
           onTenantUpdated={onRefreshTenant}
           canManageStripe={permissions.canManageStripe}
+          onToggleWorkspaceShare={canShareWorkspace ? () => void toggleWorkspaceShare() : undefined}
+          workspaceShareLive={shareLive}
+          workspaceShareBusy={workspaceShareBusy}
+          workspaceShareNote={shareNote}
           onOpenPayments={
             permissions.canViewStripeDashboard
               ? () => {
@@ -1834,10 +1913,12 @@ function RootApp({
     profile: { isPlatformAdmin?: boolean; activeTenantId: string | null };
     tenant: Tenant | null;
     member: TenantMember | null;
+    supportAccess?: boolean;
     locale: AppLocale;
     onSignOut: () => Promise<void>;
     onSignOutAll: () => Promise<void>;
     onRefreshTenant: () => Promise<void>;
+    onRefreshSession: () => Promise<void>;
     onUpdateLocale: (locale: AppLocale) => Promise<void>;
   };
 }) {
@@ -1863,6 +1944,20 @@ function RootApp({
     }
   }
 
+  async function endSupportVisit() {
+    try {
+      await clearActiveTenantForUser(session.user.uid);
+    } catch {
+      /* Still leave the shared workspace. */
+    }
+    goPlatform();
+    try {
+      await session.onRefreshSession();
+    } catch {
+      /* Seller home is already showing. */
+    }
+  }
+
   function goNursery() {
     setSellerView('nursery');
     try {
@@ -1873,6 +1968,37 @@ function RootApp({
     void session.onRefreshTenant?.();
   }
 
+  async function openTenant(tenantId: string) {
+    let member = null;
+    try {
+      member = await getTenantMembership(tenantId, session.user.uid);
+    } catch {
+      member = null;
+    }
+    if (!member) {
+      let share: WorkspaceShare | null = null;
+      try {
+        share = await readSupportSession(tenantId);
+      } catch {
+        share = null;
+      }
+      if (!shareIsLive(share)) {
+        throw new Error(
+          'This nursery has not shared its workspace. An owner or admin turns on Share screen in Settings, then you can open it.'
+        );
+      }
+    }
+    const tenant = await getTenant(tenantId);
+    await setActiveTenantForUser(session.user.uid, tenantId);
+    await session.onRefreshSession();
+    setSellerView('nursery');
+    try {
+      sessionStorage.setItem(SELLER_VIEW_KEY, 'nursery');
+    } catch {
+      /* ignore */
+    }
+  }
+
   if (isPlatformAdmin && sellerView === 'platform') {
     return (
       <PlatformDashboard
@@ -1880,6 +2006,7 @@ function RootApp({
         homeNursery={session.tenant}
         canOpenHomeNursery={!!session.tenant && !!session.member}
         onOpenHomeNursery={goNursery}
+        onOpenTenant={openTenant}
         onSignOut={session.onSignOut}
       />
     );
@@ -1926,6 +2053,8 @@ function RootApp({
       onRefreshTenant={session.onRefreshTenant}
       onUpdateLocale={session.onUpdateLocale}
       onBackToSeller={isPlatformAdmin ? goPlatform : undefined}
+      supportAccess={session.supportAccess}
+      onSupportEnded={session.supportAccess ? () => void endSupportVisit() : undefined}
     />
   );
 }

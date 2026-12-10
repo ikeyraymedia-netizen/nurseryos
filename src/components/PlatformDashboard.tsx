@@ -37,6 +37,7 @@ import {
   setTenantMfaRequirement
 } from '../lib/platformAdmin';
 import { BrandLogo } from './BrandLogo';
+import { shareIsLive, subscribeSupportSession } from '../lib/supportSession';
 
 type SellerView = 'nurseries' | 'requests' | 'create';
 
@@ -47,6 +48,7 @@ interface PlatformDashboardProps {
   homeNursery: Tenant | null;
   canOpenHomeNursery: boolean;
   onOpenHomeNursery: () => void;
+  onOpenTenant?: (tenantId: string) => Promise<void>;
   onSignOut: () => Promise<void> | void;
 }
 
@@ -55,10 +57,12 @@ export function PlatformDashboard({
   homeNursery,
   canOpenHomeNursery,
   onOpenHomeNursery,
+  onOpenTenant,
   onSignOut
 }: PlatformDashboardProps) {
   const [view, setView] = useState<SellerView>('nurseries');
   const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [liveShareIds, setLiveShareIds] = useState<Record<string, boolean>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<TenantModuleId[]>([]);
   const [addressDraft, setAddressDraft] = useState('');
@@ -66,6 +70,7 @@ export function PlatformDashboard({
   const [legacyAllOn, setLegacyAllOn] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [savingAddress, setSavingAddress] = useState(false);
   const [savingCalledIn, setSavingCalledIn] = useState(false);
   const [savingMfa, setSavingMfa] = useState(false);
@@ -147,6 +152,22 @@ export function PlatformDashboard({
     refreshRequests().catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (tenants.length === 0) return;
+    const unsubs = tenants.map((nursery) =>
+      subscribeSupportSession(nursery.id, (share) => {
+        const live = shareIsLive(share);
+        setLiveShareIds((current) => {
+          if (current[nursery.id] === live) return current;
+          return { ...current, [nursery.id]: live };
+        });
+      })
+    );
+    return () => {
+      unsubs.forEach((stop) => stop());
+    };
+  }, [tenants]);
 
   useEffect(() => {
     if (view === 'requests') {
@@ -312,6 +333,20 @@ export function PlatformDashboard({
       setError(err?.message || 'Could not delete nursery.');
     } finally {
       setDeleting(false);
+    }
+  }
+
+  async function handleOpenTenant() {
+    if (!selected || !onOpenTenant) return;
+    setOpening(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await onOpenTenant(selected.id);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not open this nursery.');
+    } finally {
+      setOpening(false);
     }
   }
 
@@ -748,7 +783,14 @@ export function PlatformDashboard({
                           active ? 'bg-ink-950/50' : 'hover:bg-slate-800/60'
                         }`}
                       >
-                        <span className="block text-sm font-bold text-white">{t.name}</span>
+                        <span className="flex items-center gap-2">
+                          <span className="block text-sm font-bold text-white">{t.name}</span>
+                          {liveShareIds[t.id] && (
+                            <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide text-amber-200">
+                              Live
+                            </span>
+                          )}
+                        </span>
                         <span className="block text-[10px] font-mono text-slate-500 mt-0.5 truncate">
                           {t.id}
                         </span>
@@ -769,11 +811,24 @@ export function PlatformDashboard({
           </section>
 
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 overflow-hidden flex flex-col min-h-[420px]">
-            <div className="px-4 py-3 border-b border-slate-800 flex items-center gap-2">
-              <Package className="h-4 w-4 text-amber-300" />
-              <h2 className="text-sm font-black text-white">
-                {selected ? selected.name : 'Select a nursery'}
-              </h2>
+            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Package className="h-4 w-4 text-amber-300 shrink-0" />
+                <h2 className="text-sm font-black text-white truncate">
+                  {selected ? selected.name : 'Select a nursery'}
+                </h2>
+              </div>
+              {selected && onOpenTenant && (
+                <button
+                  type="button"
+                  disabled={opening}
+                  onClick={() => void handleOpenTenant()}
+                  className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-ink-600 px-3 py-1.5 text-[11px] font-black text-white hover:bg-ink-500 disabled:opacity-50"
+                >
+                  {opening ? 'Opening…' : 'Open'}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
 
             {!selected ? (

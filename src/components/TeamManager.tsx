@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Users, Copy, Check, UserPlus, Trash2, KeyRound, Shield, Link2, Unlink, Mail, Weight, Plus, Settings } from 'lucide-react';
+import { Users, Copy, Check, UserPlus, Trash2, KeyRound, Shield, Link2, Unlink, Mail, Weight, Plus, Settings, ScreenShare } from 'lucide-react';
 import { MemberRole, Tenant, TenantInvite, TenantMember } from '../types';
 import {
   createTeamInvite,
@@ -66,6 +66,11 @@ interface TeamManagerProps {
   canManageStripe?: boolean;
   /** Opens the embedded Stripe dashboard for this nursery. */
   onOpenPayments?: () => void;
+  /** Owner or admin can let NurseryOS open this workspace. */
+  onToggleWorkspaceShare?: () => void;
+  workspaceShareLive?: boolean;
+  workspaceShareBusy?: boolean;
+  workspaceShareNote?: string | null;
 }
 
 const ASSIGNABLE = getAssignableRoles();
@@ -80,7 +85,11 @@ export function TeamManager({
   onOpenWeights,
   onTenantUpdated,
   canManageStripe = false,
-  onOpenPayments
+  onOpenPayments,
+  onToggleWorkspaceShare,
+  workspaceShareLive = false,
+  workspaceShareBusy = false,
+  workspaceShareNote
 }: TeamManagerProps) {
   const t = useT();
   const { roleLabel } = useRoleLabel();
@@ -790,6 +799,32 @@ export function TeamManager({
           {message && <p className="text-xs text-ink-800 font-semibold">{message}</p>}
           {settingsPage === 'home' && (
             <div className="space-y-2">
+              {onToggleWorkspaceShare && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-3">
+                  <p className="text-sm font-bold text-gray-900">{t('header.shareLive')}</p>
+                  <p className="text-[11px] text-gray-600 mt-0.5 leading-relaxed">
+                    {workspaceShareLive && workspaceShareNote
+                      ? workspaceShareNote
+                      : t('header.shareHint')}
+                  </p>
+                  {!workspaceShareLive && workspaceShareNote && (
+                    <p className="text-[11px] text-red-600 mt-1">{workspaceShareNote}</p>
+                  )}
+                  <button
+                    type="button"
+                    disabled={workspaceShareBusy}
+                    onClick={onToggleWorkspaceShare}
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-ink-800 hover:bg-ink-900 disabled:opacity-50 px-3 py-1.5 text-[11px] font-bold text-white"
+                  >
+                    <ScreenShare className="h-3.5 w-3.5" />
+                    {workspaceShareBusy
+                      ? t('common.pleaseWait')
+                      : workspaceShareLive
+                        ? t('header.stopSharing')
+                        : t('header.shareLive')}
+                  </button>
+                </div>
+              )}
               <p className="text-[11px] text-gray-500 leading-relaxed">{t('teamExtra.settingsIntro')}</p>
               {(
                 [

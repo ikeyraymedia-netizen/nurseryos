@@ -19,6 +19,7 @@ interface HeaderProps {
   onAskSage?: () => void;
   onManagePackages?: () => void;
   onBackToSeller?: () => void;
+  workspaceShareNote?: string | null;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -32,7 +33,8 @@ export const Header: React.FC<HeaderProps> = ({
   onNotificationSettings,
   onAskSage,
   onManagePackages,
-  onBackToSeller
+  onBackToSeller,
+  workspaceShareNote
 }) => {
   const t = useT();
   const { rolesLabel } = useRoleLabel();
@@ -174,6 +176,12 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
       </div>
+
+      {workspaceShareNote && (
+        <div className="border-t border-amber-500/30 bg-amber-500/15 px-4 py-2.5">
+          <p className="max-w-7xl mx-auto text-[11px] text-amber-100 leading-relaxed">{workspaceShareNote}</p>
+        </div>
+      )}
 
       {fallbackActive && (
         <div className="border-t border-amber-500/30 bg-amber-500/15 px-4 py-2.5">

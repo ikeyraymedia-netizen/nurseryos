@@ -681,7 +681,7 @@ function truckDestinations(
   return { cities, stops };
 }
 
-function buildReportLedger(params: {
+export function buildReportLedger(params: {
   orders: CustomerOrder[];
   trucks: Truck[];
   customers: Customer[];

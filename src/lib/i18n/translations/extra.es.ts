@@ -2514,6 +2514,22 @@ const extra = {
     methods: 'Métodos de pago',
     documents: 'Documentos',
     finishSetup: 'Stripe todavía necesita algunos datos antes de poder depositar.'
+  },
+  sage: {
+    title: 'Preguntar a Sage',
+    subtitle: 'Cómo usar NurseryOS, y también los camiones, pedidos, inventario, ventas, facturas y cuentas de este vivero.',
+    subtitleLimited: 'Cómo usar NurseryOS. Las preguntas de registros se quedan en los camiones, pedidos e inventario que puede ver.',
+    suggestTruck: '¿Cómo armo un camión?',
+    suggestInvoice: '¿Cómo creo una factura?',
+    suggestBill: '¿Cómo marco una cuenta como pagada?',
+    suggestLoading: '¿Qué camiones siguen cargando?',
+    suggestSales: 'Ventas de este mes',
+    placeholder: 'Pregunte cómo hacer algo, o pregunte por este vivero',
+    ask: 'Preguntar',
+    thinking: 'Sage está buscando la respuesta…',
+    failed: 'Sage no pudo responder eso.',
+    newChat: 'Chat nuevo',
+    close: 'Cerrar'
   }
 } as const;
 

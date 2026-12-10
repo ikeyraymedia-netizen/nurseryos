@@ -128,6 +128,7 @@ const es: TranslationDict = {
     team: 'Equipo',
     settings: 'Ajustes',
     notifications: 'Alertas',
+    askSage: 'Preguntar a Sage',
     sellerHome: 'Consola vendedor',
     packages: 'Paquetes',
     pendingOrders: 'Pedidos pendientes',

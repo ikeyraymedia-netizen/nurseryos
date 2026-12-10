@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Header } from './components/Header';
+import { AskSagePanel } from './components/AskSagePanel';
 import { OrdersList } from './components/OrdersList';
 import { TrucksList } from './components/TrucksList';
 import { BrandLogo } from './components/BrandLogo';
@@ -457,6 +458,7 @@ function NurseryApp({
   const [loading, setLoading] = useState(true);
   const [showTeamManager, setShowTeamManager] = useState(false);
   const [showPushSettings, setShowPushSettings] = useState(false);
+  const [askSageOpen, setAskSageOpen] = useState(false);
   const [showWeightsEditor, setShowWeightsEditor] = useState(false);
 
   useEffect(() => {
@@ -979,6 +981,7 @@ function NurseryApp({
           onSignOut={onSignOut}
           onSignOutAll={onSignOutAll}
           onNotificationSettings={() => setShowPushSettings(true)}
+          onAskSage={() => setAskSageOpen(true)}
           onManageTeam={
             permissions.canManageTeam ? () => setShowTeamManager(true) : undefined
           }
@@ -1016,6 +1019,18 @@ function NurseryApp({
             }
           />
         )}
+        {askSageOpen && (
+          <AskSagePanel
+            orders={visibleOrders}
+            trucks={yardTrucks}
+            customers={customers}
+            permissions={permissions}
+            nurseryName={tenant.name}
+            tenantId={tenant.id}
+            screen={selectedTruckId && selectedTruckId !== 'new' ? 'truck' : activeTab}
+            onClose={() => setAskSageOpen(false)}
+          />
+        )}
         {showPushSettings && (
           <PushNotificationModal
             tenantId={tenant.id}
@@ -1047,6 +1062,7 @@ function NurseryApp({
             onSignOut={onSignOut}
             onSignOutAll={onSignOutAll}
             onNotificationSettings={() => setShowPushSettings(true)}
+          onAskSage={() => setAskSageOpen(true)}
             onManageTeam={permissions.canManageTeam ? () => setShowTeamManager(true) : undefined}
             onManagePackages={undefined}
             onBackToSeller={onBackToSeller}
@@ -1143,6 +1159,18 @@ function NurseryApp({
             }
           />
         )}
+        {askSageOpen && (
+          <AskSagePanel
+            orders={visibleOrders}
+            trucks={yardTrucks}
+            customers={customers}
+            permissions={permissions}
+            nurseryName={tenant.name}
+            tenantId={tenant.id}
+            screen={selectedTruckId && selectedTruckId !== 'new' ? 'truck' : activeTab}
+            onClose={() => setAskSageOpen(false)}
+          />
+        )}
         {showPushSettings && (
           <PushNotificationModal
             tenantId={tenant.id}
@@ -1181,6 +1209,7 @@ function NurseryApp({
           onSignOut={onSignOut}
           onSignOutAll={onSignOutAll}
           onNotificationSettings={() => setShowPushSettings(true)}
+          onAskSage={() => setAskSageOpen(true)}
           onManageTeam={permissions.canManageTeam ? () => setShowTeamManager(true) : undefined}
           onManagePackages={undefined}
           onBackToSeller={onBackToSeller}
@@ -1193,6 +1222,18 @@ function NurseryApp({
             permissions={permissions}
           />
         </main>
+        {askSageOpen && (
+          <AskSagePanel
+            orders={visibleOrders}
+            trucks={yardTrucks}
+            customers={customers}
+            permissions={permissions}
+            nurseryName={tenant.name}
+            tenantId={tenant.id}
+            screen={selectedTruckId && selectedTruckId !== 'new' ? 'truck' : activeTab}
+            onClose={() => setAskSageOpen(false)}
+          />
+        )}
         {showPushSettings && (
           <PushNotificationModal
             tenantId={tenant.id}
@@ -1225,6 +1266,7 @@ function NurseryApp({
         onSignOutAll={onSignOutAll}
         onNotificationSettings={() => setShowPushSettings(true)}
         onManageTeam={permissions.canManageTeam ? () => setShowTeamManager(true) : undefined}
+        onAskSage={() => setAskSageOpen(true)}
         onManagePackages={undefined}
         onBackToSeller={onBackToSeller}
       />
@@ -1697,7 +1739,19 @@ function NurseryApp({
         />
       )}
 
-      {showPushSettings && (
+      {askSageOpen && (
+          <AskSagePanel
+            orders={visibleOrders}
+            trucks={yardTrucks}
+            customers={customers}
+            permissions={permissions}
+            nurseryName={tenant.name}
+            tenantId={tenant.id}
+            screen={selectedTruckId && selectedTruckId !== 'new' ? 'truck' : activeTab}
+            onClose={() => setAskSageOpen(false)}
+          />
+        )}
+        {showPushSettings && (
         <PushNotificationModal
           tenantId={tenant.id}
           onClose={() => setShowPushSettings(false)}

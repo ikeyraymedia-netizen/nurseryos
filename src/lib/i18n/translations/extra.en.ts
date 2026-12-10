@@ -2493,6 +2493,22 @@ const extra = {
     methods: 'Payment methods',
     documents: 'Documents',
     finishSetup: 'Stripe still needs a few details before payouts can run.'
+  },
+  sage: {
+    title: 'Ask Sage',
+    subtitle: 'How to use NurseryOS, plus this nursery’s trucks, orders, inventory, sales, invoices, and bills.',
+    subtitleLimited: 'How to use NurseryOS. Record questions stay on the trucks, orders, and inventory you can see.',
+    suggestTruck: 'How do I build a truck?',
+    suggestInvoice: 'How do I create an invoice?',
+    suggestBill: 'How do I mark a bill paid?',
+    suggestLoading: 'Which trucks are still loading?',
+    suggestSales: 'Sales for this month',
+    placeholder: 'Ask how to do something, or ask about this nursery',
+    ask: 'Ask',
+    thinking: 'Sage is looking that up…',
+    failed: 'Sage could not answer that.',
+    newChat: 'New chat',
+    close: 'Close'
   }
 } as const;
 

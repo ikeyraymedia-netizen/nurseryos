@@ -976,6 +976,12 @@ export interface ReportConversationInput {
   allowedTools?: string[];
   /** Extra system-instruction limit. Empty for full reports access. */
   scopeNote?: string;
+  /** How-to guide. Present when the question is for Ask Sage. */
+  guide?: string;
+  /** Refuse revenue, prices, and balances. Set for roles that cannot see invoices or reports. */
+  hideMoney?: boolean;
+  /** Screen the person is looking at, such as trucks or reports. */
+  screen?: string;
 }
 
 export interface ReportAccess {
@@ -1114,7 +1120,37 @@ export function scopeReportOverview(overview: unknown, ledger: ReportLedger, acc
 
 export const REPORT_MAX_TOOL_STEPS = 8;
 
+function sageIntro(input: ReportConversationInput): string {
+  const screen = input.screen?.trim()
+    ? `The person is on this screen: ${input.screen.trim()}.`
+    : '';
+  return [
+    `You are Sage, the assistant inside NurseryOS for "${input.nursery}".`,
+    'Answer how to use NurseryOS only from the guide. Do not invent a button, menu, or step. If the guide does not cover it, say you do not know that step.',
+    'Answer questions about this nursery’s own records with the tools when you have them. A how-to question does not need a tool.',
+    'Teach a screen only when the guide lists it.',
+    input.hideMoney
+      ? 'This person cannot see revenue or prices. If they ask how much the nursery made, what sales are, a price, a profit, or an amount owed, say it is not available on this account. Do not estimate a dollar amount.'
+      : 'Do not quote private numbers outside the access limit.',
+    'Answer in the language of the question. Plain text only. No markdown.',
+    'You do not click, save, send, pay, email, or change any record.',
+    screen,
+    '',
+    'GUIDE',
+    input.guide || ''
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
+}
+
 function buildSystemInstruction(input: ReportConversationInput): string {
+  const guideOnly = Boolean(input.guide) && Array.isArray(input.allowedTools) && input.allowedTools.length === 0;
+  if (guideOnly) {
+    return [
+      sageIntro(input),
+      'This person cannot see the nursery’s numbers from here. If they ask for sales, invoices, prices, balances, or other records, say that is not available on this account.'
+    ].join('\n\n');
+  }
   const todayKey =
     typeof input.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.today)
       ? input.today
@@ -1122,7 +1158,7 @@ function buildSystemInstruction(input: ReportConversationInput): string {
   const weekday = new Date(`${todayKey}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long' });
   const zone = typeof input.timeZone === 'string' && input.timeZone ? ` (${input.timeZone})` : '';
 
-  return `You are the reports assistant inside NurseryOS for "${input.nursery}", a wholesale plant nursery. You answer questions from the owner and staff about their own sales, orders, trucks, inventory, and vendor bills.
+  const reportsBody = `You are the reports assistant inside NurseryOS for "${input.nursery}", a wholesale plant nursery. You answer questions from the owner and staff about their own sales, orders, trucks, inventory, and vendor bills.
 
 Today is ${weekday}, ${todayKey}${zone}. Resolve relative dates yourself: "this week" = Sunday through today, "last week" = the previous Sunday–Saturday, "this month"/"last month"/"this year"/"Q3" = calendar periods, "yesterday", "September" = the most recent September, etc.
 
@@ -1149,6 +1185,7 @@ How to answer:
 ${input.scopeNote ? `\n${input.scopeNote}\n` : ''}
 OVERVIEW (headline totals, computed over all saved records):
 ${JSON.stringify(input.overview)}`;
+  return input.guide ? `${sageIntro(input)}\n\n${reportsBody}` : reportsBody;
 }
 
 function historyContents(history: unknown): any[] {
@@ -1178,7 +1215,7 @@ export async function runReportConversation(
 ): Promise<string> {
   const systemInstruction = buildSystemInstruction(input);
   const allowed = new Set(
-    input.allowedTools && input.allowedTools.length > 0
+    Array.isArray(input.allowedTools)
       ? input.allowedTools
       : REPORT_TOOL_DECLARATIONS.map((tool) => tool.name)
   );
@@ -1196,8 +1233,12 @@ export async function runReportConversation(
         config: {
           systemInstruction,
           temperature: 0.2,
-          tools: [{ functionDeclarations: tools }],
-          ...(finalStep ? { toolConfig: { functionCallingConfig: { mode: 'NONE' } } } : {})
+          ...(tools.length
+            ? {
+                tools: [{ functionDeclarations: tools }],
+                ...(finalStep ? { toolConfig: { functionCallingConfig: { mode: 'NONE' } } } : {})
+              }
+            : {})
         }
       }),
       `Report (${model})`

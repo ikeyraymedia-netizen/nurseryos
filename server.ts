@@ -43,6 +43,7 @@ import { chunkPdfText, extractPdfText } from './server/pdfTextExtract';
 import { getPermissionsForRoles } from './src/lib/permissions';
 import { resolveInvoiceVendorName } from './src/lib/vendorMatch';
 import { applyModuleGates } from './src/lib/modules';
+import { sageGuideFor } from './src/lib/sageGuide';
 import type { MemberRole } from './src/types';
 import {
   ReportLedger,
@@ -1579,7 +1580,8 @@ app.post('/api/run-report', async (req, res) => {
   try {
     const uid = await requireAuthUid(req);
     const tenantId = String(req.body?.tenantId || '').trim();
-    const { question, nurseryName, data, history, ledger, today, timeZone } = req.body || {};
+    const { question, nurseryName, data, history, ledger, today, timeZone, screen } = req.body || {};
+    const sage = req.body?.sage === true;
     if (!tenantId) {
       res.status(400).json({ error: 'tenantId is required.' });
       return;
@@ -1599,13 +1601,15 @@ app.post('/api/run-report', async (req, res) => {
     const permissions = applyModuleGates(getPermissionsForRoles(roles), {
       modules: tenantSnap.data()?.modules
     });
-    if (!permissions.canViewReports && !permissions.canAskYardAi) {
+    const access = reportAccessFor(permissions);
+    const canAskData = permissions.canViewReports || permissions.canAskYardAi;
+    const allowedTools = reportToolNames(access);
+    const guideOnly = sage && allowedTools.length === 0;
+    if (!canAskData && !sage) {
       res.status(403).json({ error: 'Reports are not available for your role.' });
       return;
     }
-    const access = reportAccessFor(permissions);
-    const allowedTools = reportToolNames(access);
-    if (allowedTools.length === 0) {
+    if (allowedTools.length === 0 && !sage) {
       res.status(403).json({ error: 'Reports are not available for your role.' });
       return;
     }
@@ -1613,7 +1617,7 @@ app.post('/api/run-report', async (req, res) => {
       res.status(400).json({ error: 'Missing report question.' });
       return;
     }
-    if (!data || typeof data !== 'object') {
+    if (!guideOnly && (!data || typeof data !== 'object')) {
       res.status(400).json({ error: 'Missing nursery data snapshot.' });
       return;
     }
@@ -1661,7 +1665,27 @@ app.post('/api/run-report', async (req, res) => {
       today,
       timeZone,
       allowedTools,
-      scopeNote: reportScopeNote(access)
+      scopeNote: reportScopeNote(access),
+      ...(sage
+        ? {
+            guide: sageGuideFor({
+              orders: permissions.canViewOrders,
+              uploadOrders: permissions.canUploadOrders,
+              trucks: permissions.canViewTrucks,
+              buildTrucks: permissions.canBuildTrucks,
+              invoices: permissions.canViewInvoices,
+              customers: permissions.canViewCustomers,
+              inventory: permissions.canViewInventory,
+              bills: permissions.canViewPurchasingDesk,
+              bol: permissions.canViewBOL,
+              reports: permissions.canViewReports,
+              tasks: permissions.canViewTasks,
+              team: permissions.canManageTeam
+            }),
+            hideMoney: !permissions.canViewReports && !permissions.canViewInvoices,
+            screen: typeof screen === 'string' ? screen.slice(0, 80) : ''
+          }
+        : {})
     };
     const runConversation = (model: string) =>
       runReportConversation(

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { LogOut, CloudUpload, RefreshCw, Bell, Settings } from 'lucide-react';
+import { LogOut, CloudUpload, RefreshCw, Bell, Settings, Sparkles } from 'lucide-react';
 import { MemberRole, TenantMember } from '../types';
 import { getFallbackReason, isUsingFallback, reconnectAndSyncToCloud } from '../lib/db';
 import { reloadAppForUpdates } from '../lib/reloadApp';
@@ -16,6 +16,7 @@ interface HeaderProps {
   onSignOutAll?: () => Promise<void> | void;
   onManageTeam?: () => void;
   onNotificationSettings?: () => void;
+  onAskSage?: () => void;
   onManagePackages?: () => void;
   onBackToSeller?: () => void;
 }
@@ -29,6 +30,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSignOutAll,
   onManageTeam,
   onNotificationSettings,
+  onAskSage,
   onManagePackages,
   onBackToSeller
 }) => {
@@ -90,6 +92,16 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
+              {onAskSage && (
+                <button
+                  type="button"
+                  onClick={onAskSage}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300/50 bg-emerald-400/15 px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wide text-emerald-100 hover:bg-emerald-400/25"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  {t('header.askSage')}
+                </button>
+              )}
               {onNotificationSettings && (
                 <button
                   type="button"

@@ -122,6 +122,7 @@ const en = {
     team: 'Team',
     settings: 'Settings',
     notifications: 'Alerts',
+    askSage: 'Ask Sage',
     sellerHome: 'Seller home',
     packages: 'Packages',
     pendingOrders: 'Pending Orders',

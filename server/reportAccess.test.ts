@@ -114,6 +114,26 @@ test('supervisor report data keeps yard loads and drops money', () => {
   assert.equal(overview.summary?.orders, 1);
 });
 
+test('a loader cannot query sales', () => {
+  const loader = reportAccessFor({
+    canViewReports: false,
+    canViewOrders: true,
+    canViewTrucks: true,
+    canViewInventory: false,
+    canViewInvoices: false,
+    canViewPricing: false,
+    canViewProfit: false,
+    canViewPurchasingDesk: false,
+    canUseVendors: true,
+    canViewDirectShipOrders: false
+  });
+  assert.deepEqual(reportToolNames(loader), ['query_orders', 'query_trucks']);
+  const scoped = scopeReportLedger(ledger, loader);
+  assert.equal(scoped.documents?.length, 0);
+  assert.equal('price' in (scoped.orders?.[0].items[0] || {}), false);
+  assert.match(reportScopeNote(loader), /prices/);
+});
+
 test('office reports still include invoices', () => {
   const office = reportAccessFor({
     canViewReports: true,

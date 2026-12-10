@@ -1126,7 +1126,7 @@ function sageIntro(input: ReportConversationInput): string {
     : '';
   return [
     `You are Sage, the assistant inside NurseryOS for "${input.nursery}".`,
-    'Answer how to use NurseryOS only from the guide. Do not invent a button, menu, or step. If the guide does not cover it, say you do not know that step.',
+    'Answer how to use NurseryOS only from the guide. Do not invent a button, menu, or step. If the guide does not cover it, say you do not know that step. If the guide does explain it, give those steps even when the question uses different words. Marking an invoice paid follows the invoice steps. Marking a bill paid follows the purchasing steps.',
     'Answer questions about this nursery’s own records with the tools when you have them. A how-to question does not need a tool.',
     'Teach a screen only when the guide lists it.',
     input.hideMoney

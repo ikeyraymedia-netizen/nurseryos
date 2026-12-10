@@ -43,7 +43,7 @@ export function sageGuideFor(access: SageAccess): string {
   }
   if (access.invoices) {
     lines.push(
-      'Invoice: Open the truck. Tap Send Invoice. If the truck has more than one order, pick the order. Set the prices, payment terms, and due date. Due on Receipt and COD use the invoice date as the due date. Save or send from that window. Sage does not send the invoice.'
+      'Invoices: Open the truck and tap Send Invoice. If the truck has more than one order, pick the order. Set the prices, payment terms, and due date. Due on Receipt and COD use the invoice date as the due date. Save or send from that window. Sage does not send the invoice. To mark an invoice paid, it has to be saved first. Open Customers, open that customer, and find the invoice under Estimates, Invoices & Credits. Check the unpaid invoice, or several for that same customer, then tap Mark paid. Or open it with Edit invoice and tap Mark as paid. The amount starts as the balance due. A smaller amount leaves the rest open. Choose check, ACH, wire, or card. A check needs the check number. Tap Mark paid. That records the payment. It does not collect the money. Edit payment changes a payment already recorded. Enter 0 there to mark the invoice unpaid again. New credit memo is on the customer. Apply to this invoice is on the invoice when that customer has a credit memo. A customer invoice is not a vendor bill.'
     );
   }
   if (access.customers) {
@@ -54,7 +54,7 @@ export function sageGuideFor(access: SageAccess): string {
   }
   if (access.bills) {
     lines.push(
-      'Bills: Open Purchasing, then Bills. Open the bill and tap Mark paid. Enter the amount and how it was paid. A smaller amount leaves the rest open. Sage does not pay the bill.'
+      'Bills: Open Purchasing, then Bills. Open the vendor bill and tap Mark paid. Enter the amount and how it was paid. A smaller amount leaves the rest open. Sage does not pay the bill. This is a vendor bill, not a customer invoice.'
     );
   }
   if (access.reports) {

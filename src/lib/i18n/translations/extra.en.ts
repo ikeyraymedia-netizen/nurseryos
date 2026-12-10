@@ -2500,6 +2500,7 @@ const extra = {
     subtitleLimited: 'How to use NurseryOS. Record questions stay on the trucks, orders, and inventory you can see.',
     suggestTruck: 'How do I build a truck?',
     suggestInvoice: 'How do I create an invoice?',
+    suggestInvoicePaid: 'How do I mark an invoice as paid?',
     suggestBill: 'How do I mark a bill paid?',
     suggestLoading: 'Which trucks are still loading?',
     suggestSales: 'Sales for this month',

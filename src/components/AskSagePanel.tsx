@@ -68,7 +68,9 @@ export function AskSagePanel({
 
   const suggestions = [
     ...(permissions.canViewTrucks ? [t('sage.suggestTruck')] : []),
-    ...(permissions.canViewInvoices ? [t('sage.suggestInvoice')] : []),
+    ...(permissions.canViewInvoices
+      ? [t('sage.suggestInvoice'), t('sage.suggestInvoicePaid')]
+      : []),
     ...(permissions.canViewPurchasingDesk ? [t('sage.suggestBill')] : []),
     ...(permissions.canViewTrucks || permissions.canViewOrders ? [t('sage.suggestLoading')] : []),
     ...(canSeeSales ? [t('sage.suggestSales')] : [])

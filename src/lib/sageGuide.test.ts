@@ -28,6 +28,7 @@ test('a loader or supervisor guide does not teach revenue', () => {
   assert.match(loader, /Open Trucks/);
   assert.doesNotMatch(loader, /Build truck/);
   assert.doesNotMatch(loader, /Send Invoice/);
+  assert.doesNotMatch(loader, /Mark as paid/);
   assert.doesNotMatch(loader, /Mark paid/);
   assert.doesNotMatch(loader, /Sales,/);
   assert.match(loader, /Do not answer revenue/);
@@ -44,6 +45,7 @@ test('a loader or supervisor guide does not teach revenue', () => {
   });
   assert.match(supervisor, /Build truck/);
   assert.doesNotMatch(supervisor, /Send Invoice/);
+  assert.doesNotMatch(supervisor, /Mark as paid/);
   assert.doesNotMatch(supervisor, /Mark paid/);
   assert.match(supervisor, /Do not answer revenue/);
 });
@@ -65,7 +67,10 @@ test('an owner guide includes invoices, bills, and sales', () => {
   });
   assert.match(owner, /Send Invoice/);
   assert.match(owner, /Due on Receipt/);
-  assert.match(owner, /Mark paid/);
+  assert.match(owner, /Mark as paid/);
+  assert.match(owner, /balance due/);
+  assert.match(owner, /Edit payment/);
+  assert.match(owner, /vendor bill/);
   assert.match(owner, /Sales, Accounting/);
   assert.doesNotMatch(owner, /Do not answer revenue/);
 });

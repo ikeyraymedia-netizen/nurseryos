@@ -2521,6 +2521,7 @@ const extra = {
     subtitleLimited: 'Cómo usar NurseryOS. Las preguntas de registros se quedan en los camiones, pedidos e inventario que puede ver.',
     suggestTruck: '¿Cómo armo un camión?',
     suggestInvoice: '¿Cómo creo una factura?',
+    suggestInvoicePaid: '¿Cómo marco una factura como pagada?',
     suggestBill: '¿Cómo marco una cuenta como pagada?',
     suggestLoading: '¿Qué camiones siguen cargando?',
     suggestSales: 'Ventas de este mes',

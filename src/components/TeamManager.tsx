@@ -799,6 +799,25 @@ export function TeamManager({
           {message && <p className="text-xs text-ink-800 font-semibold">{message}</p>}
           {settingsPage === 'home' && (
             <div className="space-y-2">
+              <p className="text-[11px] text-gray-500 leading-relaxed">{t('teamExtra.settingsIntro')}</p>
+              {(
+                [
+                  ['team', t('teamExtra.teamSection'), t('teamExtra.teamSectionHint')],
+                  ['nursery', t('teamExtra.nurserySection'), t('teamExtra.nurserySectionHint')],
+                  ['books', t('teamExtra.booksSection'), t('teamExtra.booksSectionHint')],
+                  ['restore', t('teamExtra.restoreBin'), t('teamExtra.restoreBinHint')]
+                ] as const
+              ).map(([id, label, hint]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSettingsPage(id)}
+                  className="w-full text-left rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-3"
+                >
+                  <p className="text-sm font-bold text-gray-900">{label}</p>
+                  <p className="text-[11px] text-gray-500 mt-0.5">{hint}</p>
+                </button>
+              ))}
               {onToggleWorkspaceShare && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-3">
                   <p className="text-sm font-bold text-gray-900">{t('header.shareLive')}</p>
@@ -825,25 +844,6 @@ export function TeamManager({
                   </button>
                 </div>
               )}
-              <p className="text-[11px] text-gray-500 leading-relaxed">{t('teamExtra.settingsIntro')}</p>
-              {(
-                [
-                  ['team', t('teamExtra.teamSection'), t('teamExtra.teamSectionHint')],
-                  ['nursery', t('teamExtra.nurserySection'), t('teamExtra.nurserySectionHint')],
-                  ['books', t('teamExtra.booksSection'), t('teamExtra.booksSectionHint')],
-                  ['restore', t('teamExtra.restoreBin'), t('teamExtra.restoreBinHint')]
-                ] as const
-              ).map(([id, label, hint]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setSettingsPage(id)}
-                  className="w-full text-left rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-3"
-                >
-                  <p className="text-sm font-bold text-gray-900">{label}</p>
-                  <p className="text-[11px] text-gray-500 mt-0.5">{hint}</p>
-                </button>
-              ))}
             </div>
           )}
           {settingsPage === 'nursery' && (

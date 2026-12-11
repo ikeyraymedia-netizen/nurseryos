@@ -15,9 +15,9 @@ const OPTIONS = [
   },
   {
     name: 'Lifetime',
-    detail: 'One payment. Then no more payments.',
-    bank: { amount: '$21,000', cadence: 'then no more payments', href: 'https://buy.stripe.com/eVq9AT3E67tOdWagOV0Ba05' },
-    card: { amount: '$21,650', cadence: 'then no more payments', href: 'https://buy.stripe.com/28E9AT3E64hC9FUfKR0Ba06' }
+    detail: 'Lifetime price. Pay once.',
+    bank: { amount: '$21,000', cadence: 'pay once', href: 'https://buy.stripe.com/eVq9AT3E67tOdWagOV0Ba05' },
+    card: { amount: '$21,650', cadence: 'pay once', href: 'https://buy.stripe.com/28E9AT3E64hC9FUfKR0Ba06' }
   }
 ] as const;
 
@@ -76,8 +76,8 @@ export function PricingPage() {
         </div>
 
         <p className="mt-6 text-xs leading-relaxed text-slate-400">
-          Each button opens its own payment page. Monthly and yearly renew on their own. Lifetime is one
-          payment, then no more payments. Prices are the amount charged. Sales tax is not added.
+          Each button opens its own payment page. Monthly and yearly renew on their own. Lifetime is pay
+          once. Prices are the amount charged. Sales tax is not added.
         </p>
       </div>
     </div>

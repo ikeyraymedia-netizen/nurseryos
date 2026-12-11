@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode } from 'react';
+import { FormEvent, ReactNode, useEffect, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -13,7 +13,8 @@ import {
   Smartphone,
   Tablet,
   Truck,
-  UserPlus
+  UserPlus,
+  X
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { AppLocale, useLocale, useT } from '../lib/i18n';
@@ -121,6 +122,27 @@ export function WelcomePage({
   onFaxChange
 }: WelcomePageProps) {
   const t = useT();
+  const [demoOpen, setDemoOpen] = useState(false);
+
+  function openDemo() {
+    onAuthPanelChange(authPanel === 'join' ? 'join' : 'signin');
+    setDemoOpen(true);
+  }
+
+  function closeDemo() {
+    if (busy) return;
+    setDemoOpen(false);
+  }
+
+  useEffect(() => {
+    if (!demoOpen) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !busy) setDemoOpen(false);
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [demoOpen, busy]);
+
   const submitLabel =
     authPanel === 'join'
       ? t('welcome.joinNurseryTeam')
@@ -212,7 +234,7 @@ export function WelcomePage({
 
             <button
               type="button"
-              onClick={() => onAuthPanelChange('request')}
+              onClick={openDemo}
               className="mt-6 inline-flex items-center gap-2 rounded-xl bg-coral-600 hover:bg-coral-500 text-white font-bold text-sm px-5 py-3 transition-colors"
             >
               <ClipboardList className="h-4 w-4" />
@@ -256,111 +278,7 @@ export function WelcomePage({
                 {authPanel === 'join' && (
                   <p className="text-[11px] text-slate-500 mb-3 leading-relaxed">{t('welcome.joinHint')}</p>
                 )}
-                {authPanel === 'request' && (
-                  <p className="text-[11px] text-slate-500 mb-3 leading-relaxed">{t('welcome.requestHint')}</p>
-                )}
-
-                {authPanel === 'request' ? (
-                  <form
-                    className="space-y-3"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      onRequestAccess();
-                    }}
-                  >
-                    <LanguageSelect />
-                    <label className="block">
-                      <FieldLabel>{t('common.yourName')}</FieldLabel>
-                      <input
-                        required
-                        value={displayName}
-                        onChange={(e) => onDisplayNameChange(e.target.value)}
-                        placeholder="Alex Manager"
-                        className={inputClassName}
-                      />
-                    </label>
-                    <label className="block">
-                      <FieldLabel>{t('welcome.nurseryName')}</FieldLabel>
-                      <input
-                        required
-                        value={nurseryName}
-                        onChange={(e) => onNurseryNameChange(e.target.value)}
-                        placeholder="Green Valley Nursery"
-                        className={inputClassName}
-                      />
-                    </label>
-                    <label className="block">
-                      <FieldLabel>{t('common.email')}</FieldLabel>
-                      <input
-                        required
-                        type="email"
-                        value={email}
-                        onChange={(e) => onEmailChange(e.target.value)}
-                        placeholder="you@nursery.com"
-                        className={inputClassName}
-                      />
-                    </label>
-                    <label className="block">
-                      <FieldLabel>{t('welcome.requestPhone')}</FieldLabel>
-                      <input
-                        required
-                        type="tel"
-                        inputMode="tel"
-                        autoComplete="tel"
-                        value={requestPhone}
-                        onChange={(e) => onRequestPhoneChange(e.target.value)}
-                        placeholder="(318) 555-0100"
-                        className={inputClassName}
-                      />
-                    </label>
-                    <label className="block">
-                      <FieldLabel>{t('welcome.messageOptional')}</FieldLabel>
-                      <textarea
-                        value={requestMessage}
-                        onChange={(e) => onRequestMessageChange(e.target.value)}
-                        placeholder="Tell us about your operation..."
-                        rows={3}
-                        className={`${inputClassName} resize-none`}
-                      />
-                    </label>
-
-                    {(formError || bootError) && (
-                      <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-                        {formError || bootError}
-                      </div>
-                    )}
-
-                    {requestSent && (
-                      <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
-                        {t('welcome.requestSent')}
-                      </div>
-                    )}
-
-                    <button
-                      type="submit"
-                      disabled={
-                        busy ||
-                        !displayName.trim() ||
-                        !nurseryName.trim() ||
-                        !email.trim() ||
-                        requestPhone.replace(/\D/g, '').length < 10
-                      }
-                      className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-coral-600 hover:bg-coral-500 disabled:opacity-60 text-white font-bold text-sm py-3 transition-colors"
-                    >
-                      <ClipboardList className="h-4 w-4" />
-                      {busy ? t('common.pleaseWait') : t('welcome.sendAccessRequest')}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onAuthPanelChange('signin')}
-                      className="w-full text-xs font-semibold text-slate-500 hover:text-ink-700"
-                    >
-                      {t('welcome.alreadyHaveAccount')}
-                    </button>
-                  </form>
-                ) : (
-                  <form onSubmit={onSubmit} className="space-y-3">
+                <form onSubmit={onSubmit} className="space-y-3">
                     <LanguageSelect />
 
                     {authPanel === 'join' && (
@@ -510,13 +428,12 @@ export function WelcomePage({
 
                     <button
                       type="button"
-                      onClick={() => onAuthPanelChange('request')}
+                      onClick={openDemo}
                       className="w-full text-xs font-semibold text-slate-500 hover:text-slate-700"
                     >
                       {t('welcome.newNurseryRequest')}
                     </button>
                   </form>
-                )}
               </div>
             </div>
 
@@ -532,6 +449,141 @@ export function WelcomePage({
           </div>
         </div>
       </div>
+
+      {demoOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink-950/70 p-0 sm:p-4"
+          onClick={closeDemo}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="demo-request-title"
+            className="w-full sm:max-w-md max-h-[100vh] sm:max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl border border-ink-100 p-5 sm:p-6"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div>
+                <h2 id="demo-request-title" className="text-lg font-black text-ink-900">
+                  {t('welcome.requestAccess')}
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 leading-relaxed">{t('welcome.requestHint')}</p>
+              </div>
+              <button
+                type="button"
+                onClick={closeDemo}
+                disabled={busy}
+                aria-label="Close"
+                className="shrink-0 rounded-full p-1.5 text-slate-500 hover:bg-slate-100 hover:text-ink-800 disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              className="space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void onRequestAccess();
+              }}
+            >
+              <label className="block">
+                <FieldLabel>{t('common.yourName')}</FieldLabel>
+                <input
+                  required
+                  autoFocus
+                  value={displayName}
+                  onChange={(e) => onDisplayNameChange(e.target.value)}
+                  placeholder="Alex Manager"
+                  className={inputClassName}
+                />
+              </label>
+              <label className="block">
+                <FieldLabel>{t('welcome.nurseryName')}</FieldLabel>
+                <input
+                  required
+                  value={nurseryName}
+                  onChange={(e) => onNurseryNameChange(e.target.value)}
+                  placeholder="Green Valley Nursery"
+                  className={inputClassName}
+                />
+              </label>
+              <label className="block">
+                <FieldLabel>{t('common.email')}</FieldLabel>
+                <input
+                  required
+                  type="email"
+                  value={email}
+                  onChange={(e) => onEmailChange(e.target.value)}
+                  placeholder="you@nursery.com"
+                  className={inputClassName}
+                />
+              </label>
+              <label className="block">
+                <FieldLabel>{t('welcome.requestPhone')}</FieldLabel>
+                <input
+                  required
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  value={requestPhone}
+                  onChange={(e) => onRequestPhoneChange(e.target.value)}
+                  placeholder="(318) 555-0100"
+                  className={inputClassName}
+                />
+              </label>
+              <label className="block">
+                <FieldLabel>{t('welcome.messageOptional')}</FieldLabel>
+                <textarea
+                  value={requestMessage}
+                  onChange={(e) => onRequestMessageChange(e.target.value)}
+                  placeholder="Tell us about your operation..."
+                  rows={3}
+                  className={`${inputClassName} resize-none`}
+                />
+              </label>
+
+              {formError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                  {formError}
+                </div>
+              )}
+
+              {requestSent && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                  {t('welcome.requestSent')}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={
+                  busy ||
+                  !displayName.trim() ||
+                  !nurseryName.trim() ||
+                  !email.trim() ||
+                  requestPhone.replace(/\D/g, '').length < 10
+                }
+                className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-coral-600 hover:bg-coral-500 disabled:opacity-60 text-white font-bold text-sm py-3 transition-colors"
+              >
+                <ClipboardList className="h-4 w-4" />
+                {busy ? t('common.pleaseWait') : t('welcome.sendAccessRequest')}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  closeDemo();
+                  onAuthPanelChange('signin');
+                }}
+                className="w-full text-xs font-semibold text-slate-500 hover:text-ink-700"
+              >
+                {t('welcome.alreadyHaveAccount')}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

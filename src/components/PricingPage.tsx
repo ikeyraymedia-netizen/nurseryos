@@ -16,8 +16,8 @@ const OPTIONS = [
   {
     name: 'Lifetime',
     detail: 'Lifetime price. Pay once.',
-    bank: { amount: '$21,000', cadence: 'pay once', href: 'https://buy.stripe.com/eVq9AT3E67tOdWagOV0Ba05' },
-    card: { amount: '$21,650', cadence: 'pay once', href: 'https://buy.stripe.com/28E9AT3E64hC9FUfKR0Ba06' }
+    bank: { amount: '$20,000', cadence: 'pay once', href: 'https://buy.stripe.com/00weVdfmOaG019ogOV0Ba07' },
+    card: { amount: '$20,600', cadence: 'pay once', href: 'https://buy.stripe.com/4gM3cv6Qi01m05k4290Ba08' }
   }
 ] as const;
 

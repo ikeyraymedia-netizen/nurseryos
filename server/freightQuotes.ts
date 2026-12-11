@@ -24,7 +24,10 @@ import {
   freightRepNotice,
   quoteEmail,
   quotePhone,
+  collapseSameCarrierQuotes,
+  sameCarrierOffer,
   quoteRequestRecipient,
+  recordCarrierQuote,
   quoteWeightLabel,
   salesRepsForTruck,
   totalStopWeight
@@ -241,7 +244,7 @@ function publicPayload(docId: string, data: Record<string, unknown>, url: string
     requestedDeliveryTime: optionalQuoteTime(data.requestedDeliveryTime),
     stops: Array.isArray(data.stops) ? data.stops : [],
     totalWeightLbs: Number(data.totalWeightLbs) || 0,
-    quotes: asReplies(data.quotes),
+    quotes: collapseSameCarrierQuotes(asReplies(data.quotes), String(data.chosenQuoteId || '')),
     chosenQuoteId: data.chosenQuoteId ? String(data.chosenQuoteId) : null,
     emailedTo: Array.isArray(data.acceptanceEmailedTo)
       ? data.acceptanceEmailedTo.map((email) => String(email || '').trim()).filter(Boolean)
@@ -469,7 +472,7 @@ function quotePage(input: {
       </form></section>`;
   const quoteForm = truckBooked
     ? ''
-    : `<form class="card" id="rate" method="post" action="/quote/${encodeURIComponent(input.token)}">
+    : `<form class="card" id="rate" method="post" action="/quote/${encodeURIComponent(input.token)}" onsubmit="var b=this.querySelector('button'); if(!b||b.dataset.sent) return false; b.dataset.sent='1'; b.disabled=true; b.textContent='Sending…';">
       <p class="kicker">Send your quote here</p>
       <p class="warn">Fill this out and press Send quote. Do not email the rate back.</p>
       <label for="carrierName">Carrier</label>
@@ -933,13 +936,17 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
       }
       const now = new Date().toISOString();
       const next = quotes.map((row) =>
-        row.id === quote.id ? { ...row, rejectedAt: now, rejectedReason: reason } : row
+        row.id === quote.id || (!row.bookedAt && !row.rejectedAt && sameCarrierOffer(row, quote))
+          ? { ...row, rejectedAt: now, rejectedReason: reason }
+          : row
       );
       const chosenQuoteId = String(existing.data()?.chosenQuoteId || '');
+      const chosen = quotes.find((row) => row.id === chosenQuoteId);
+      const clearChosen = Boolean(chosen && (chosen.id === quote.id || sameCarrierOffer(chosen, quote)));
       await existing.ref.set(
         {
           quotes: next,
-          ...(chosenQuoteId === quote.id ? { chosenQuoteId: null } : {}),
+          ...(clearChosen ? { chosenQuoteId: null } : {}),
           updatedAt: now
         },
         { merge: true }
@@ -1148,8 +1155,7 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         res.status(400).type('html').send(page('Enter the carrier, an email, a cell number, a rate, a pickup time, and a delivery day and time.'));
         return;
       }
-      const quotes = asReplies(data.quotes);
-      quotes.push({
+      const incoming: FreightQuoteReply = {
         id: `q_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
         carrierName,
         amount: Math.round(amount * 100) / 100,
@@ -1167,10 +1173,21 @@ export function registerFreightQuoteRoutes(app: express.Express): void {
         etaTime: '',
         rejectedAt: '',
         rejectedReason: ''
+      };
+      let saved: FreightQuoteReply | null = null;
+      let duplicate = false;
+      await getAdminDb().runTransaction(async (tx) => {
+        const snap = await tx.get(found.ref);
+        const fresh = snap.data() || {};
+        const current = asReplies(fresh.quotes);
+        const chosen = current.find((quote) => quote.id === String(fresh.chosenQuoteId || ''));
+        if (chosen?.bookedAt) return;
+        const recorded = recordCarrierQuote(current, incoming);
+        saved = recorded.saved;
+        duplicate = recorded.duplicate;
+        tx.set(found.ref, { quotes: recorded.quotes, updatedAt: new Date().toISOString() }, { merge: true });
       });
-      await found.ref.set({ quotes, updatedAt: new Date().toISOString() }, { merge: true });
-      const saved = quotes[quotes.length - 1];
-      if (saved) {
+      if (saved && !duplicate) {
         void notifyTruckSalesReps({
           tenantId: found.ref.parent.parent?.id || '',
           truckId: String(data.truckId || ''),

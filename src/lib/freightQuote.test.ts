@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightCoveredEmail, freightCoveredRecipients, freightRejectionEmail, freightRejectionReason, freightRepNotice, freightQuoteNotes, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, quoteRequestRecipient, quoteWeightLabel, salesRepsForTruck, totalStopWeight } from './freightQuote.ts';
+import { cityState, cleanPickupAddresses, dropDeliveryAddress, formatQuoteDay, formatQuoteTime, FREIGHT_QUOTE_LINK, freightAcceptanceEmail, freightCarrierDrafts, freightCommodity, freightCoveredEmail, freightCoveredRecipients, freightRejectionEmail, freightRejectionReason, freightRepNotice, freightQuoteNotes, freightRequestEmail, freightStop, needsTreeTarp, nextQuoteDay, quoteEmail, quotePhone, collapseSameCarrierQuotes, quoteRequestRecipient, recordCarrierQuote, quoteWeightLabel, salesRepsForTruck, totalStopWeight } from './freightQuote.ts';
 
 test('city and state come from the last address line', () => {
   assert.equal(cityState('11428 US 165\nForest Hill, LA 71430'), 'Forest Hill, LA');
@@ -264,4 +264,49 @@ test('pickup addresses keep the nursery and any extra stops, without blanks', ()
     ]),
     ['11428 US 165\nForest Hill, LA', '11428 US 165, Forest Hill, LA', '200 Grower Rd\nAlexandria, LA']
   );
+});
+
+test('a second identical TQL quote updates the first instead of adding another', () => {
+  const first = {
+    id: 'q1',
+    carrierName: 'TQL',
+    amount: 1850,
+    pickupWindow: '',
+    pickupDate: '2026-12-08',
+    pickupTime: '07:00',
+    deliveryDate: '2026-12-09',
+    deliveryTime: '14:00',
+    note: '',
+    email: 'desk1@tql.example',
+    phone: '(318) 555-0100',
+    submittedAt: '2026-12-07T12:00:00.000Z',
+    bookedAt: '',
+    etaDate: '',
+    etaTime: '',
+    rejectedAt: '',
+    rejectedReason: ''
+  };
+  const again = {
+    ...first,
+    id: 'q2',
+    carrierName: ' tql ',
+    email: 'desk2@tql.example',
+    phone: '(318) 555-0199',
+    note: 'Same desk rate',
+    submittedAt: '2026-12-07T13:00:00.000Z'
+  };
+  const recorded = recordCarrierQuote([first], again);
+  assert.equal(recorded.duplicate, true);
+  assert.equal(recorded.quotes.length, 1);
+  assert.equal(recorded.saved.id, 'q1');
+  assert.equal(recorded.saved.email, 'desk2@tql.example');
+  assert.equal(recorded.saved.phone, '(318) 555-0199');
+
+  const differentDay = recordCarrierQuote([first], { ...again, id: 'q3', deliveryDate: '2026-12-10' });
+  assert.equal(differentDay.duplicate, false);
+  assert.equal(differentDay.quotes.length, 2);
+
+  const shown = collapseSameCarrierQuotes([first, again, { ...again, id: 'q4', deliveryTime: '16:00' }], 'q2');
+  assert.deepEqual(shown.map((quote) => quote.id), ['q2', 'q4']);
+  assert.equal(shown[0].email, 'desk2@tql.example');
 });

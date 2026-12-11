@@ -267,6 +267,84 @@ export function salesRepsForTruck(members: SalesRepMember[], names: string[]): S
   return recipients;
 }
 
+function carrierOfferName(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/** Same carrier, same rate, and the same pickup and delivery. A second TQL submit of that offer is not a new quote. */
+export function sameCarrierOffer(
+  a: Pick<FreightQuoteReply, 'carrierName' | 'amount' | 'pickupDate' | 'pickupTime' | 'deliveryDate' | 'deliveryTime'>,
+  b: Pick<FreightQuoteReply, 'carrierName' | 'amount' | 'pickupDate' | 'pickupTime' | 'deliveryDate' | 'deliveryTime'>
+): boolean {
+  const name = carrierOfferName(a.carrierName);
+  if (!name || name !== carrierOfferName(b.carrierName)) return false;
+  if (Math.round(Number(a.amount) * 100) !== Math.round(Number(b.amount) * 100)) return false;
+  return (
+    a.pickupDate === b.pickupDate &&
+    a.pickupTime === b.pickupTime &&
+    a.deliveryDate === b.deliveryDate &&
+    a.deliveryTime === b.deliveryTime
+  );
+}
+
+function quoteStillOpen(quote: Pick<FreightQuoteReply, 'rejectedAt' | 'bookedAt'>): boolean {
+  return !String(quote.rejectedAt || '').trim() && !String(quote.bookedAt || '').trim();
+}
+
+function quoteGroup(quote: Pick<FreightQuoteReply, 'rejectedAt' | 'bookedAt'>): 'open' | 'rejected' | 'booked' {
+  if (String(quote.bookedAt || '').trim()) return 'booked';
+  if (String(quote.rejectedAt || '').trim()) return 'rejected';
+  return 'open';
+}
+
+/** Save a carrier submit. An open quote with the same offer is updated instead of listed again. */
+export function recordCarrierQuote(
+  quotes: FreightQuoteReply[],
+  incoming: FreightQuoteReply
+): { quotes: FreightQuoteReply[]; duplicate: boolean; saved: FreightQuoteReply } {
+  const index = quotes.findIndex((quote) => quoteStillOpen(quote) && sameCarrierOffer(quote, incoming));
+  if (index < 0) {
+    return { quotes: [...quotes, incoming], duplicate: false, saved: incoming };
+  }
+  const saved: FreightQuoteReply = {
+    ...quotes[index],
+    email: incoming.email,
+    phone: incoming.phone,
+    note: incoming.note,
+    submittedAt: incoming.submittedAt
+  };
+  const next = quotes.slice();
+  next[index] = saved;
+  return { quotes: next, duplicate: true, saved };
+}
+
+/** One row per open offer. The rate already chosen keeps its id. */
+export function collapseSameCarrierQuotes(quotes: FreightQuoteReply[], chosenId = ''): FreightQuoteReply[] {
+  const kept: FreightQuoteReply[] = [];
+  for (const quote of quotes) {
+    const index = kept.findIndex(
+      (row) => quoteGroup(row) !== 'booked' && quoteGroup(row) === quoteGroup(quote) && sameCarrierOffer(row, quote)
+    );
+    if (index < 0) {
+      kept.push(quote);
+      continue;
+    }
+    const current = kept[index];
+    const latest = quote.submittedAt >= current.submittedAt ? quote : current;
+    const id = current.id === chosenId || quote.id === chosenId ? chosenId : latest.id;
+    const base = id === current.id ? current : id === quote.id ? quote : latest;
+    kept[index] = {
+      ...base,
+      id,
+      email: latest.email,
+      phone: latest.phone,
+      note: latest.note,
+      submittedAt: latest.submittedAt
+    };
+  }
+  return kept;
+}
+
 /** The signed-in person who sent Get quotes. Carrier replies go to their email. */
 export function quoteRequestRecipient(sender: {
   userId?: string;

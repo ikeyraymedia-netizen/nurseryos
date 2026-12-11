@@ -5,6 +5,7 @@ import {
   buildCustomerStatementEmailHtml,
   buildCustomerStatementEmailText,
   buildCustomerStatementModel,
+  statementWithSelectedLines,
   withStatementPayUrls
 } from './customerStatementEmail';
 
@@ -110,4 +111,69 @@ test('a credit already placed on an invoice is not counted again on the statemen
   assert.equal(model.lines.some((line) => line.id === 'credit-1'), false);
   const invoiceLine = model.lines.find((line) => line.id === 'inv-1');
   assert.equal(invoiceLine?.amount, 60);
+});
+
+test('emailing a statement can keep only the invoices that were checked', () => {
+  const model = buildCustomerStatementModel({
+    customer: customer(),
+    documents: [
+      invoice({ id: 'inv-1', documentNumber: '4001', grandTotal: 100 }),
+      invoice({ id: 'inv-2', documentNumber: '4002', grandTotal: 40, dueDate: '2020-01-01' })
+    ]
+  });
+  const selected = statementWithSelectedLines(model, new Set(['inv-2']));
+  assert.deepEqual(
+    selected.lines.map((line) => line.documentNumber),
+    ['4002']
+  );
+  assert.equal(selected.invoicesOpen, 40);
+  assert.equal(selected.totalDue, 40);
+  assert.equal(selected.totalPastDue, 40);
+  const text = buildCustomerStatementEmailText({ nurseryName: 'Bayou', statement: selected });
+  assert.match(text, /4002/);
+  assert.doesNotMatch(text, /4001/);
+});
+
+test('a partial email shows every open invoice and checks only the ones included', () => {
+  const model = buildCustomerStatementModel({
+    customer: customer(),
+    documents: [
+      invoice({ id: 'inv-1', documentNumber: '4001', grandTotal: 100 }),
+      invoice({ id: 'inv-2', documentNumber: '4002', grandTotal: 40 })
+    ]
+  });
+  const selected = withStatementPayUrls(statementWithSelectedLines(model, new Set(['inv-2'])), {
+    'inv-2': 'https://nurseryos.app/pay/only-4002'
+  });
+  const selection = {
+    lines: model.lines,
+    includedIds: new Set(['inv-2']),
+    note: 'Checked invoices only.',
+    amountDueLabel: 'Amount due (checked only)'
+  };
+  const text = buildCustomerStatementEmailText({
+    nurseryName: 'Bayou',
+    statement: selected,
+    selection
+  });
+  assert.match(text, /Checked invoices only/);
+  assert.match(text, /\[x\].*4002/);
+  assert.match(text, /\[ \].*4001/);
+  assert.match(text, /not included/);
+  assert.match(text, /https:\/\/nurseryos\.app\/pay\/only-4002/);
+  assert.match(text, /Amount due \(checked only\): \$40\.00/);
+  const html = buildCustomerStatementEmailHtml({
+    nurseryName: 'Bayou',
+    statement: selected,
+    selection
+  });
+  assert.match(html, /Checked invoices only/);
+  assert.match(html, /&#9745;/);
+  assert.match(html, /&#9744;/);
+  const row4001 = html.split('<tr').find((chunk) => chunk.includes('4001'));
+  const row4002 = html.split('<tr').find((chunk) => chunk.includes('4002'));
+  assert.ok(row4001 && row4002);
+  assert.match(row4001, /Not included/);
+  assert.doesNotMatch(row4001, /only-4002/);
+  assert.match(row4002, /only-4002/);
 });

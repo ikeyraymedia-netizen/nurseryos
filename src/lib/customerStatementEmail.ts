@@ -31,6 +31,14 @@ export interface CustomerStatementModel {
   totalPastDue: number;
 }
 
+/** Full open activity, with a mark on the lines included in this email. */
+export interface StatementSelection {
+  lines: StatementLine[];
+  includedIds: ReadonlySet<string>;
+  note: string;
+  amountDueLabel: string;
+}
+
 function money(n: number) {
   return `$${(n || 0).toLocaleString(undefined, {
     minimumFractionDigits: 2,
@@ -141,6 +149,33 @@ export function buildCustomerStatementModel(params: {
   };
 }
 
+/** Keep only the lines the user checked, and recompute the totals from those lines. */
+export function statementWithSelectedLines(
+  statement: CustomerStatementModel,
+  selectedIds: ReadonlySet<string>
+): CustomerStatementModel {
+  const lines = statement.lines.filter((line) => selectedIds.has(line.id));
+  let invoicesOpen = 0;
+  let creditsTotal = 0;
+  let pastDue = 0;
+  for (const line of lines) {
+    if (line.kind === 'credit_memo') {
+      creditsTotal += line.amount;
+      continue;
+    }
+    invoicesOpen += line.amount;
+    if (line.pastDue) pastDue += line.amount;
+  }
+  return {
+    ...statement,
+    lines,
+    invoicesOpen,
+    creditsTotal,
+    totalDue: Math.max(0, invoicesOpen - creditsTotal),
+    totalPastDue: Math.max(0, pastDue)
+  };
+}
+
 export function safeStatementPayUrl(url?: string): string {
   const trimmed = String(url || '').trim();
   return /^https:\/\/[^\s<>"]+$/i.test(trimmed) ? trimmed : '';
@@ -169,13 +204,28 @@ export function defaultCustomerStatementSubject(
   return `Account Statement — ${customerName} — ${asOf} from ${nurseryName || 'Nursery'}`;
 }
 
+function displayLines(statement: CustomerStatementModel, selection?: StatementSelection) {
+  const source = selection ? selection.lines : statement.lines;
+  const payById = new Map(statement.lines.map((line) => [line.id, line.payUrl]));
+  return source.map((line) => {
+    const included = !selection || selection.includedIds.has(line.id);
+    return {
+      ...line,
+      included,
+      payUrl: included ? payById.get(line.id) : undefined
+    };
+  });
+}
+
 export function buildCustomerStatementEmailText(params: {
   nurseryName: string;
   statement: CustomerStatementModel;
   message?: string;
+  selection?: StatementSelection;
 }): string {
-  const { nurseryName, statement, message } = params;
-  const lineRows = statement.lines.map((line) => {
+  const { nurseryName, statement, message, selection } = params;
+  const rows = displayLines(statement, selection);
+  const lineRows = rows.map((line) => {
     const kind = line.kind === 'credit_memo' ? 'Credit' : 'Invoice';
     const due = line.dueDate ? ` due ${formatShortDate(line.dueDate)}` : '';
     const po = line.poNumber ? ` PO ${line.poNumber}` : '';
@@ -184,10 +234,12 @@ export function buildCustomerStatementEmailText(params: {
       line.kind === 'credit_memo' ? 'Credit' : line.pastDue ? 'Past due' : 'Open';
     const signed =
       line.kind === 'credit_memo' ? `-${money(line.amount)}` : money(line.amount);
-    const pay = safeStatementPayUrl(line.payUrl);
-    return `${formatShortDate(line.documentDate)}  ${line.documentNumber}  ${kind}${po}${ref}${due}  ${signed}  (${status})${
+    const pay = line.included ? safeStatementPayUrl(line.payUrl) : '';
+    const mark = selection ? (line.included ? '[x] ' : '[ ] ') : '';
+    const omitted = selection && !line.included ? '  (not included)' : '';
+    return `${mark}${formatShortDate(line.documentDate)}  ${line.documentNumber}  ${kind}${po}${ref}${due}  ${signed}  (${status})${
       pay ? `  Pay: ${pay}` : ''
-    }`;
+    }${omitted}`;
   });
 
   return [
@@ -200,13 +252,14 @@ export function buildCustomerStatementEmailText(params: {
     statement.paymentTerms ? `Terms: ${statement.paymentTerms}` : '',
     '',
     message?.trim() ? `${message.trim()}\n` : '',
+    selection?.note ? `${selection.note}\n` : '',
     'Open activity:',
     '----------------------------------------',
     ...(lineRows.length > 0 ? lineRows : ['(No open invoices or credits)']),
     '----------------------------------------',
     `Invoices open: ${money(statement.invoicesOpen)}`,
     `Credits: -${money(statement.creditsTotal)}`,
-    `Amount due: ${money(statement.totalDue)}`,
+    `${selection?.amountDueLabel || 'Amount due'}: ${money(statement.totalDue)}`,
     `Past due: ${money(statement.totalPastDue)}`,
     '',
     statement.lines.some((line) => safeStatementPayUrl(line.payUrl))
@@ -223,12 +276,15 @@ export function buildCustomerStatementEmailHtml(params: {
   nurseryName: string;
   statement: CustomerStatementModel;
   message?: string;
+  selection?: StatementSelection;
 }): string {
-  const { nurseryName, statement, message } = params;
+  const { nurseryName, statement, message, selection } = params;
+  const shown = displayLines(statement, selection);
+  const columnCount = selection ? 7 : 6;
   const rows =
-    statement.lines.length === 0
-      ? `<tr><td colspan="6" style="padding:12px 10px;color:#64748b;text-align:center;">No open invoices or credits</td></tr>`
-      : statement.lines
+    shown.length === 0
+      ? `<tr><td colspan="${columnCount}" style="padding:12px 10px;color:#64748b;text-align:center;">No open invoices or credits</td></tr>`
+      : shown
           .map((line) => {
             const kindLabel = line.kind === 'credit_memo' ? 'Credit memo' : 'Invoice';
             const status =
@@ -255,9 +311,16 @@ export function buildCustomerStatementEmailHtml(params: {
             ]
               .filter(Boolean)
               .join(' · ');
-            const pay = safeStatementPayUrl(line.payUrl);
+            const pay = line.included ? safeStatementPayUrl(line.payUrl) : '';
+            const rowColor = line.included ? '#0f172a' : '#94a3b8';
+            const mark = line.included ? '&#9745;' : '&#9744;';
             return `
-      <tr>
+      <tr style="color:${rowColor};">
+        ${
+          selection
+            ? `<td style="padding:8px 6px;border-bottom:1px solid #e2e8f0;font-size:16px;line-height:1;">${mark}</td>`
+            : ''
+        }
         <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;">${escapeHtml(
           formatShortDate(line.documentDate)
         )}</td>
@@ -279,11 +342,11 @@ export function buildCustomerStatementEmailHtml(params: {
           formatShortDate(line.dueDate)
         )}</td>
         <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;color:${
-          line.kind === 'credit_memo' ? '#9f1239' : '#0f172a'
+          line.included ? (line.kind === 'credit_memo' ? '#9f1239' : '#0f172a') : '#94a3b8'
         };">${amountDisplay}</td>
-        <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;color:${statusColor};">${escapeHtml(
-          status
-        )}</td>
+        <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;color:${
+          line.included ? statusColor : '#94a3b8'
+        };">${escapeHtml(line.included ? status : 'Not included')}</td>
       </tr>`;
           })
           .join('');
@@ -325,9 +388,21 @@ export function buildCustomerStatementEmailHtml(params: {
             )}</p>`
           : ''
       }
+      ${
+        selection?.note
+          ? `<p style="margin:0 0 14px;padding:12px;background:#ecfeff;border:1px solid #a5f3fc;border-radius:8px;font-size:14px;line-height:1.5;">${escapeHtml(
+              selection.note
+            )}</p>`
+          : ''
+      }
       <table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:13px;">
         <thead>
           <tr style="background:#f8fafc;text-align:left;">
+            ${
+              selection
+                ? '<th style="padding:8px 6px;border-bottom:2px solid #cbd5e1;width:28px;"></th>'
+                : ''
+            }
             <th style="padding:8px 10px;border-bottom:2px solid #cbd5e1;">Date</th>
             <th style="padding:8px 10px;border-bottom:2px solid #cbd5e1;">Document</th>
             <th style="padding:8px 10px;border-bottom:2px solid #cbd5e1;">Type</th>
@@ -346,7 +421,7 @@ export function buildCustomerStatementEmailHtml(params: {
           <span>Credits</span><strong>-${money(statement.creditsTotal)}</strong>
         </div>
         <div style="display:flex;justify-content:space-between;padding:10px 0 4px;border-top:2px solid #0f172a;margin-top:6px;font-size:16px;font-weight:800;color:#0f172a;">
-          <span>Amount due</span><span>${money(statement.totalDue)}</span>
+          <span>${escapeHtml(selection?.amountDueLabel || 'Amount due')}</span><span>${money(statement.totalDue)}</span>
         </div>
         <div style="display:flex;justify-content:space-between;padding:4px 0;color:${
           statement.totalPastDue > 0 ? '#b91c1c' : '#64748b'

@@ -60,8 +60,10 @@ import {
   buildCustomerStatementEmailText,
   buildCustomerStatementModel,
   defaultCustomerStatementSubject,
+  statementWithSelectedLines,
   withStatementPayUrls,
-  type CustomerStatementModel
+  type CustomerStatementModel,
+  type StatementSelection
 } from '../lib/customerStatementEmail';
 import { fetchStatementPayLinks } from '../lib/stripe';
 import { buildCustomerStatementPdf } from '../lib/customerStatementPdf';
@@ -229,6 +231,7 @@ export function CustomersWorkspace({
   } | null>(null);
   const [statementReplyTo, setStatementReplyTo] = useState('');
   const [statementPayUrls, setStatementPayUrls] = useState<Record<string, string>>({});
+  const [statementExcludedIds, setStatementExcludedIds] = useState<string[]>([]);
 
   const invoicePeriodLabels = useMemo(
     (): Array<[InvoicePeriod, string]> => [
@@ -448,13 +451,36 @@ export function CustomersWorkspace({
     });
   }, [selectedCustomer, customerDocuments]);
 
-  const statementWithPayLinks = useMemo(() => {
+  const selectedStatement = useMemo(() => {
     if (!customerStatement) return null;
-    return withStatementPayUrls(customerStatement, statementPayUrls);
-  }, [customerStatement, statementPayUrls]);
+    if (!statementExcludedIds.length) return customerStatement;
+    const excluded = new Set(statementExcludedIds);
+    const selectedIds = new Set(
+      customerStatement.lines.filter((line) => !excluded.has(line.id)).map((line) => line.id)
+    );
+    return statementWithSelectedLines(customerStatement, selectedIds);
+  }, [customerStatement, statementExcludedIds]);
 
-  const statementInvoiceKey = customerStatement
-    ? customerStatement.lines
+  const statementSelection = useMemo((): StatementSelection | undefined => {
+    if (!customerStatement || !statementExcludedIds.length) return undefined;
+    const excluded = new Set(statementExcludedIds);
+    return {
+      lines: customerStatement.lines,
+      includedIds: new Set(
+        customerStatement.lines.filter((line) => !excluded.has(line.id)).map((line) => line.id)
+      ),
+      note: t('customers.statementSelectionNote'),
+      amountDueLabel: t('customers.statementAmountDueSelected')
+    };
+  }, [customerStatement, statementExcludedIds, t]);
+
+  const statementWithPayLinks = useMemo(() => {
+    if (!selectedStatement) return null;
+    return withStatementPayUrls(selectedStatement, statementPayUrls);
+  }, [selectedStatement, statementPayUrls]);
+
+  const statementInvoiceKey = selectedStatement
+    ? selectedStatement.lines
         .filter((line) => line.kind === 'invoice')
         .map((line) => line.id)
         .join('\n')
@@ -503,15 +529,19 @@ export function CustomersWorkspace({
   }, [customerDocuments, customerDocFilter, search]);
 
   async function statementReadyToSend(): Promise<CustomerStatementModel | null> {
-    if (!customerStatement) return null;
-    if (!tenantId) return customerStatement;
-    const ids = customerStatement.lines
+    if (!selectedStatement) return null;
+    if (!tenantId) return selectedStatement;
+    const ids = selectedStatement.lines
       .filter((line) => line.kind === 'invoice')
       .map((line) => line.id);
     const links = await fetchStatementPayLinks(tenantId, ids);
     setStatementPayUrls(links);
-    return withStatementPayUrls(customerStatement, links);
+    return withStatementPayUrls(selectedStatement, links);
   }
+
+  useEffect(() => {
+    setStatementExcludedIds([]);
+  }, [selectedCustomerId]);
 
   function openStatementEmailPanel() {
     if (!selectedCustomer || !customerStatement) return;
@@ -526,12 +556,17 @@ export function CustomersWorkspace({
     );
     setStatementEmailMessage('');
     setStatementEmailStatus(null);
+    setStatementExcludedIds([]);
     setShowStatementEmail(true);
   }
 
   async function handleSendStatementEmail(e: FormEvent) {
     e.preventDefault();
-    if (!permissions.canViewInvoices || !selectedCustomer || !customerStatement) return;
+    if (!permissions.canViewInvoices || !selectedCustomer || !selectedStatement) return;
+    if (!selectedStatement.lines.length) {
+      setStatementEmailStatus(t('customers.statementNoneSelected'));
+      return;
+    }
     if (!tenantId) {
       setStatementEmailStatus(t('customers.statementNurseryMissing'));
       return;
@@ -553,7 +588,7 @@ export function CustomersWorkspace({
     setStatementEmailSending(true);
     setStatementEmailStatus(null);
     try {
-      const statement = (await statementReadyToSend()) || customerStatement;
+      const statement = (await statementReadyToSend()) || selectedStatement;
       const result = await sendTenantEmail({
         tenantId,
         to,
@@ -568,12 +603,14 @@ export function CustomersWorkspace({
         text: buildCustomerStatementEmailText({
           nurseryName,
           statement,
-          message: statementEmailMessage
+          message: statementEmailMessage,
+          selection: statementSelection
         }),
         html: buildCustomerStatementEmailHtml({
           nurseryName,
           statement,
-          message: statementEmailMessage
+          message: statementEmailMessage,
+          selection: statementSelection
         }),
         fromName: nurseryName,
         fromEmail: statementReplyTo || undefined
@@ -602,9 +639,10 @@ export function CustomersWorkspace({
           customerId: selectedCustomer.id,
           to,
           cc: cc.join(', '),
-          totalDue: customerStatement.totalDue,
-          totalPastDue: customerStatement.totalPastDue,
-          lineCount: customerStatement.lines.length
+          totalDue: selectedStatement.totalDue,
+          totalPastDue: selectedStatement.totalPastDue,
+          lineCount: selectedStatement.lines.length,
+          documentIds: selectedStatement.lines.map((line) => line.id)
         }
       });
       setStatementEmailStatus(t('customers.statementSent', { email: to }));
@@ -625,7 +663,11 @@ export function CustomersWorkspace({
   }
 
   function handleStatementMailto() {
-    if (!selectedCustomer || !customerStatement) return;
+    if (!selectedCustomer || !selectedStatement) return;
+    if (!selectedStatement.lines.length) {
+      setStatementEmailStatus(t('customers.statementNoneSelected'));
+      return;
+    }
     const to = statementEmailTo.trim();
     if (!looksLikeEmail(to)) {
       setStatementEmailStatus(t('customers.statementValidEmail'));
@@ -650,21 +692,26 @@ export function CustomersWorkspace({
     void statementReadyToSend().then((statement) => {
       const body = buildCustomerStatementEmailText({
         nurseryName,
-        statement: statement || customerStatement,
-        message: statementEmailMessage
+        statement: statement || selectedStatement,
+        message: statementEmailMessage,
+        selection: statementSelection
       });
       window.location.href = mailtoUrl({ to, cc, subject, body });
     });
   }
 
   async function handleExportStatementPdf() {
-    if (!customerStatement) return;
+    if (!selectedStatement?.lines.length) {
+      setStatementEmailStatus(t('customers.statementNoneSelected'));
+      return;
+    }
     try {
-      const statement = (await statementReadyToSend()) || customerStatement;
+      const statement = (await statementReadyToSend()) || selectedStatement;
       const { blob, fileName } = await buildCustomerStatementPdf({
         nurseryName,
         statement,
-        message: statementEmailMessage
+        message: statementEmailMessage,
+        selection: statementSelection
       });
       const result = await deliverPdfBlob(blob, fileName);
       if (result.method === 'preview') {
@@ -1286,7 +1333,7 @@ export function CustomersWorkspace({
                       : t('customers.emailStatement')}
                   </button>
                 </div>
-                {showStatementEmail && customerStatement && (
+                {showStatementEmail && customerStatement && selectedStatement && (
                   <form
                     onSubmit={handleSendStatementEmail}
                     className="rounded-xl border border-ink-100 bg-ink-50/40 p-3 space-y-2"
@@ -1294,17 +1341,74 @@ export function CustomersWorkspace({
                     <p className="text-[10px] font-black uppercase tracking-wider text-ink-800">
                       {t('customers.emailStatementTitle')}
                     </p>
+                    <div className="rounded-xl border border-ink-100 bg-white p-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[10px] font-black uppercase tracking-wider text-ink-800">
+                          {t('customers.statementPick')}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={statementEmailSending}
+                          onClick={() =>
+                            setStatementExcludedIds(
+                              statementExcludedIds.length ? [] : customerStatement.lines.map((line) => line.id)
+                            )
+                          }
+                          className="text-[11px] font-bold text-ink-700 hover:text-ink-900 disabled:opacity-50"
+                        >
+                          {statementExcludedIds.length
+                            ? t('customers.statementSelectAll')
+                            : t('customers.statementClearSelection')}
+                        </button>
+                      </div>
+                      <div className="mt-1 max-h-40 overflow-y-auto">
+                        {customerStatement.lines.map((line) => {
+                          const included = !statementExcludedIds.includes(line.id);
+                          return (
+                            <label
+                              key={line.id}
+                              className="flex items-center gap-2 py-1 text-xs text-slate-800"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={included}
+                                disabled={statementEmailSending}
+                                onChange={() =>
+                                  setStatementExcludedIds((prev) =>
+                                    prev.includes(line.id)
+                                      ? prev.filter((id) => id !== line.id)
+                                      : [...prev, line.id]
+                                  )
+                                }
+                              />
+                              <span className="font-bold">{line.documentNumber}</span>
+                              <span className="text-slate-500">
+                                {line.kind === 'credit_memo'
+                                  ? t('customers.creditMemo')
+                                  : t('customers.invoice')}
+                              </span>
+                              <span className="ml-auto font-bold tabular-nums">
+                                {line.kind === 'credit_memo'
+                                  ? `-${formatMoney(line.amount)}`
+                                  : formatMoney(line.amount)}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
                     <p className="text-[11px] text-slate-600">
                       {t('customers.emailStatementHint', {
-                        due: formatMoney(customerStatement.totalDue),
-                        pastDue: formatMoney(customerStatement.totalPastDue),
-                        n: customerStatement.lines.length
+                        due: formatMoney(selectedStatement.totalDue),
+                        pastDue: formatMoney(selectedStatement.totalPastDue),
+                        n: selectedStatement.lines.length
                       })}
                     </p>
                     <StatementPreview
                       nurseryName={nurseryName}
-                      statement={statementWithPayLinks || customerStatement}
+                      statement={statementWithPayLinks || selectedStatement}
                       message={statementEmailMessage}
+                      selection={statementSelection}
                     />
                     <input
                       type="email"
@@ -1353,7 +1457,7 @@ export function CustomersWorkspace({
                     <div className="flex flex-wrap gap-2 pt-1">
                       <button
                         type="submit"
-                        disabled={statementEmailSending || !tenantId}
+                        disabled={statementEmailSending || !tenantId || !selectedStatement.lines.length}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-ink-700 text-white text-xs font-bold hover:bg-ink-800 disabled:opacity-50"
                       >
                         <Mail className="h-3.5 w-3.5" />
@@ -2660,13 +2764,20 @@ function statementDate(raw?: string): string {
 function StatementPreview({
   nurseryName,
   statement,
-  message
+  message,
+  selection
 }: {
   nurseryName: string;
   statement: CustomerStatementModel;
   message: string;
+  selection?: StatementSelection;
 }) {
   const t = useT();
+  const payById = new Map(statement.lines.map((line) => [line.id, line.payUrl]));
+  const shown = (selection ? selection.lines : statement.lines).map((line) => {
+    const included = !selection || selection.includedIds.has(line.id);
+    return { ...line, included, payUrl: included ? payById.get(line.id) : undefined };
+  });
   return (
     <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
       <div className="px-3 py-2 bg-slate-900 text-white">
@@ -2692,10 +2803,16 @@ function StatementPreview({
             {message.trim()}
           </p>
         ) : null}
+        {selection?.note ? (
+          <p className="text-[11px] text-cyan-900 bg-cyan-50 border border-cyan-200 rounded-lg px-2.5 py-2">
+            {selection.note}
+          </p>
+        ) : null}
         <div className="overflow-x-auto max-h-64 overflow-y-auto">
           <table className="w-full text-[11px]">
             <thead className="text-[9px] uppercase tracking-wide text-slate-500 border-b border-slate-200 sticky top-0 bg-white">
               <tr>
+                {selection ? <th className="w-6 py-1.5 pr-1" /> : null}
                 <th className="text-left font-bold py-1.5 pr-2">Date</th>
                 <th className="text-left font-bold py-1.5 pr-2">Document</th>
                 <th className="text-left font-bold py-1.5 pr-2">Type</th>
@@ -2705,15 +2822,23 @@ function StatementPreview({
               </tr>
             </thead>
             <tbody>
-              {statement.lines.length === 0 ? (
+              {shown.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-3 text-center text-slate-500">
+                  <td colSpan={selection ? 7 : 6} className="py-3 text-center text-slate-500">
                     {t('customers.statementNoActivity')}
                   </td>
                 </tr>
               ) : (
-                statement.lines.map((line) => (
-                  <tr key={line.id} className="border-b border-slate-100">
+                shown.map((line) => (
+                  <tr
+                    key={line.id}
+                    className={`border-b border-slate-100 ${line.included ? '' : 'text-slate-400'}`}
+                  >
+                    {selection ? (
+                      <td className={`py-1.5 pr-1 text-sm ${line.included ? 'text-slate-900' : 'text-slate-300'}`}>
+                        {line.included ? '☑' : '☐'}
+                      </td>
+                    ) : null}
                     <td className="py-1.5 pr-2 whitespace-nowrap">{statementDate(line.documentDate)}</td>
                     <td className="py-1.5 pr-2">
                       <span className="font-bold text-slate-900">{line.documentNumber}</span>
@@ -2744,7 +2869,11 @@ function StatementPreview({
                     <td className="py-1.5 pr-2 whitespace-nowrap">{statementDate(line.dueDate)}</td>
                     <td
                       className={`py-1.5 pr-2 text-right font-bold tabular-nums ${
-                        line.kind === 'credit_memo' ? 'text-rose-800' : 'text-slate-900'
+                        !line.included
+                          ? 'text-slate-400'
+                          : line.kind === 'credit_memo'
+                            ? 'text-rose-800'
+                            : 'text-slate-900'
                       }`}
                     >
                       {line.kind === 'credit_memo'
@@ -2753,14 +2882,22 @@ function StatementPreview({
                     </td>
                     <td
                       className={`py-1.5 text-right font-bold ${
-                        line.kind === 'credit_memo'
-                          ? 'text-rose-800'
-                          : line.pastDue
-                            ? 'text-rose-700'
-                            : 'text-teal-800'
+                        !line.included
+                          ? 'text-slate-400'
+                          : line.kind === 'credit_memo'
+                            ? 'text-rose-800'
+                            : line.pastDue
+                              ? 'text-rose-700'
+                              : 'text-teal-800'
                       }`}
                     >
-                      {line.kind === 'credit_memo' ? 'Credit' : line.pastDue ? 'Past due' : 'Open'}
+                      {!line.included
+                        ? t('customers.statementNotIncluded')
+                        : line.kind === 'credit_memo'
+                          ? 'Credit'
+                          : line.pastDue
+                            ? 'Past due'
+                            : 'Open'}
                     </td>
                   </tr>
                 ))
@@ -2768,7 +2905,7 @@ function StatementPreview({
             </tbody>
           </table>
         </div>
-        <div className="ml-auto max-w-[220px] text-[11px] space-y-1">
+        <div className="ml-auto w-full max-w-[280px] text-[11px] space-y-1">
           <div className="flex justify-between text-slate-600">
             <span>Invoices open</span>
             <span className="font-bold text-slate-900 tabular-nums">
@@ -2784,7 +2921,7 @@ function StatementPreview({
             </span>
           </div>
           <div className="flex justify-between border-t border-slate-900 pt-1 text-sm font-black text-slate-900">
-            <span>Amount due</span>
+            <span>{selection?.amountDueLabel || 'Amount due'}</span>
             <span className="tabular-nums">{formatMoney(statement.totalDue)}</span>
           </div>
           <div

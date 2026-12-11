@@ -1,5 +1,9 @@
 import jsPDF from 'jspdf';
-import { CustomerStatementModel, safeStatementPayUrl } from './customerStatementEmail';
+import {
+  CustomerStatementModel,
+  StatementSelection,
+  safeStatementPayUrl
+} from './customerStatementEmail';
 
 function money(n: number): string {
   return `$${(n || 0).toLocaleString(undefined, {
@@ -26,9 +30,10 @@ export async function buildCustomerStatementPdf(params: {
   nurseryName: string;
   statement: CustomerStatementModel;
   message?: string;
+  selection?: StatementSelection;
 }): Promise<{ blob: Blob; fileName: string }> {
   const { default: autoTable } = await import('jspdf-autotable');
-  const { nurseryName, statement, message } = params;
+  const { nurseryName, statement, message, selection } = params;
   const pdf = new jsPDF('p', 'pt', 'letter');
   const pageWidth = pdf.internal.pageSize.getWidth();
   const margin = 40;
@@ -77,38 +82,65 @@ export async function buildCustomerStatementPdf(params: {
     pdf.text(note, margin, y);
     y += note.length * 12 + 8;
   }
+  if (selection?.note) {
+    y += 4;
+    pdf.setTextColor(14, 116, 144);
+    const note = pdf.splitTextToSize(selection.note, pageWidth - margin * 2);
+    pdf.text(note, margin, y);
+    y += note.length * 12 + 8;
+    pdf.setTextColor(71, 85, 105);
+  }
 
-  const payUrls =
-    statement.lines.length === 0
-      ? []
-      : statement.lines.map((line) =>
-          line.kind === 'invoice' ? safeStatementPayUrl(line.payUrl) : ''
-        );
+  const source = selection ? selection.lines : statement.lines;
+  const payById = new Map(statement.lines.map((line) => [line.id, line.payUrl]));
+  const included = (id: string) => !selection || selection.includedIds.has(id);
+  const payUrls = source.map((line) =>
+    included(line.id) && line.kind === 'invoice' ? safeStatementPayUrl(payById.get(line.id)) : ''
+  );
   const body =
-    statement.lines.length === 0
-      ? [['', 'No open invoices or credits', '', '', '', '', '']]
-      : statement.lines.map((line, index) => {
+    source.length === 0
+      ? [[...(selection ? [''] : []), '', 'No open invoices or credits', '', '', '', '', '']]
+      : source.map((line, index) => {
           const detail = [
             line.poNumber ? `PO ${line.poNumber}` : '',
             line.referencedInvoiceNumber ? `Ref ${line.referencedInvoiceNumber}` : ''
           ]
             .filter(Boolean)
             .join(' · ');
-          return [
+          const on = included(line.id);
+          const row = [
             formatShortDate(line.documentDate),
             detail ? `${line.documentNumber}\n${detail}` : line.documentNumber,
             line.kind === 'credit_memo' ? 'Credit memo' : 'Invoice',
             formatShortDate(line.dueDate),
             line.kind === 'credit_memo' ? `-${money(line.amount)}` : money(line.amount),
-            line.kind === 'credit_memo' ? 'Credit' : line.pastDue ? 'Past due' : 'Open',
+            on
+              ? line.kind === 'credit_memo'
+                ? 'Credit'
+                : line.pastDue
+                  ? 'Past due'
+                  : 'Open'
+              : 'Not included',
             payUrls[index] ? 'Pay' : ''
           ];
+          return selection ? [on ? '[x]' : '[ ]', ...row] : row;
         });
 
   autoTable(pdf, {
     startY: y + 10,
     margin: { left: margin, right: margin },
-    head: [['Date', 'Document', 'Type', 'Due', 'Amount', 'Status', '']],
+    head: [
+      [
+        ...(selection ? [''] : []),
+        'Date',
+        'Document',
+        'Type',
+        'Due',
+        'Amount',
+        'Status',
+        ''
+      ]
+    ],
     body,
     styles: {
       fontSize: 8,
@@ -125,16 +157,27 @@ export async function buildCustomerStatementPdf(params: {
       fontStyle: 'bold',
       cellPadding: { top: 8, right: 7, bottom: 8, left: 7 }
     },
-    columnStyles: {
-      0: { cellWidth: 78 },
-      2: { cellWidth: 70 },
-      3: { cellWidth: 78 },
-      4: { cellWidth: 72, halign: 'right' },
-      5: { cellWidth: 62, halign: 'right' },
-      6: { cellWidth: 40, halign: 'center', textColor: [14, 116, 144], fontStyle: 'bold' }
-    },
+    columnStyles: selection
+      ? {
+          0: { cellWidth: 28, halign: 'center' },
+          1: { cellWidth: 70 },
+          3: { cellWidth: 64 },
+          4: { cellWidth: 70 },
+          5: { cellWidth: 68, halign: 'right' },
+          6: { cellWidth: 62, halign: 'right' },
+          7: { cellWidth: 36, halign: 'center', textColor: [14, 116, 144], fontStyle: 'bold' }
+        }
+      : {
+          0: { cellWidth: 78 },
+          2: { cellWidth: 70 },
+          3: { cellWidth: 78 },
+          4: { cellWidth: 72, halign: 'right' },
+          5: { cellWidth: 62, halign: 'right' },
+          6: { cellWidth: 40, halign: 'center', textColor: [14, 116, 144], fontStyle: 'bold' }
+        },
     didDrawCell: (data) => {
-      if (data.section !== 'body' || data.column.index !== 6) return;
+      const payColumn = selection ? 7 : 6;
+      if (data.section !== 'body' || data.column.index !== payColumn) return;
       const url = payUrls[data.row.index];
       if (!url) return;
       pdf.link(data.cell.x, data.cell.y, data.cell.width, data.cell.height, { url });
@@ -172,7 +215,7 @@ export async function buildCustomerStatementPdf(params: {
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(12);
   pdf.setTextColor(15, 23, 42);
-  pdf.text('Amount due', margin, totalsY);
+  pdf.text(selection?.amountDueLabel || 'Amount due', margin, totalsY);
   pdf.text(money(statement.totalDue), right, totalsY, { align: 'right' });
   totalsY += 16;
   pdf.setFont('helvetica', 'bold');

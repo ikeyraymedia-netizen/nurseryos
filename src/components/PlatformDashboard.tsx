@@ -624,6 +624,7 @@ export function PlatformDashboard({
                         <p className="text-sm font-bold text-white">{req.nurseryName}</p>
                         <p className="text-xs text-slate-400 mt-0.5">
                           {req.displayName} · {req.email}
+                          {req.phone ? ` · ${req.phone}` : ''}
                           {req.locale ? ` · ${req.locale}` : ''}
                         </p>
                         <p className="text-[11px] text-slate-500 mt-1">

@@ -153,6 +153,7 @@ export function AuthGate({ children }: AuthGateProps) {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [nurseryName, setNurseryName] = useState('');
+  const [requestPhone, setRequestPhone] = useState('');
   const [inviteCode, setInviteCode] = useState('');
   const [requestMessage, setRequestMessage] = useState('');
   const [guestLocale, setGuestLocale] = useState<AppLocale>(() => readStoredLocale());
@@ -495,7 +496,8 @@ export function AuthGate({ children }: AuthGateProps) {
     const name = displayName.trim();
     const nursery = nurseryName.trim();
     const mail = email.trim();
-    if (!name || !nursery || !mail) {
+    const phone = requestPhone.trim();
+    if (!name || !nursery || !mail || phone.replace(/\D/g, '').length < 10) {
       setFormError(translate(effectiveLocale, 'welcome.requestMissingFields'));
       return;
     }
@@ -507,6 +509,7 @@ export function AuthGate({ children }: AuthGateProps) {
         displayName: name,
         nurseryName: nursery,
         email: mail,
+        phone,
         message: requestMessage.trim(),
         locale: effectiveLocale
       });
@@ -904,6 +907,8 @@ export function AuthGate({ children }: AuthGateProps) {
           onDisplayNameChange={setDisplayName}
           nurseryName={nurseryName}
           onNurseryNameChange={setNurseryName}
+          requestPhone={requestPhone}
+          onRequestPhoneChange={setRequestPhone}
           inviteCode={inviteCode}
           onInviteCodeChange={setInviteCode}
           requestMessage={requestMessage}

@@ -576,8 +576,10 @@ export function registerEmailRoutes(app: Express) {
         const displayName = String(req.body?.displayName || '').trim();
         const nurseryName = String(req.body?.nurseryName || '').trim();
         const email = String(req.body?.email || '').trim().toLowerCase();
+        const phone = String(req.body?.phone || '').trim();
         const message = String(req.body?.message || '').trim();
         const locale = String(req.body?.locale || '').trim();
+        const phoneDigits = phone.replace(/\D/g, '');
 
         if (!displayName || displayName.length > 120) {
           res.status(400).json({ error: 'Please enter your name.' });
@@ -589,6 +591,10 @@ export function registerEmailRoutes(app: Express) {
         }
         if (!looksLikeEmail(email) || email.length > 200) {
           res.status(400).json({ error: 'Please enter a valid email address.' });
+          return;
+        }
+        if (phoneDigits.length < 10 || phone.length > 40) {
+          res.status(400).json({ error: 'Please enter a phone number.' });
           return;
         }
         if (message.length > 4000) {
@@ -608,6 +614,7 @@ export function registerEmailRoutes(app: Express) {
               displayName,
               nurseryName,
               email,
+              phone,
               message,
               locale
             });
@@ -622,6 +629,7 @@ export function registerEmailRoutes(app: Express) {
           `Name: ${displayName}`,
           `Nursery: ${nurseryName}`,
           `Email: ${email}`,
+          `Phone: ${phone}`,
           locale ? `Language: ${locale}` : null,
           requestId ? `Request ID: ${requestId}` : null,
           '',
@@ -637,6 +645,7 @@ export function registerEmailRoutes(app: Express) {
           <p><strong>Name:</strong> ${escapeHtml(displayName)}</p>
           <p><strong>Nursery:</strong> ${escapeHtml(nurseryName)}</p>
           <p><strong>Email:</strong> <a href="mailto:${escapeHtml(email)}">${escapeHtml(email)}</a></p>
+          <p><strong>Phone:</strong> ${escapeHtml(phone)}</p>
           ${locale ? `<p><strong>Language:</strong> ${escapeHtml(locale)}</p>` : ''}
           ${requestId ? `<p><strong>Request ID:</strong> ${escapeHtml(requestId)}</p>` : ''}
           <p><strong>Message:</strong></p>

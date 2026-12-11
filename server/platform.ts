@@ -55,6 +55,7 @@ export interface AccessRequestDoc {
   displayName: string;
   nurseryName: string;
   email: string;
+  phone?: string;
   message: string;
   locale: string;
   status: AccessRequestStatus;
@@ -478,6 +479,7 @@ export async function createAccessRequestDoc(input: {
   displayName: string;
   nurseryName: string;
   email: string;
+  phone: string;
   message: string;
   locale: string;
 }): Promise<string> {
@@ -488,6 +490,7 @@ export async function createAccessRequestDoc(input: {
     displayName: input.displayName,
     nurseryName: input.nurseryName,
     email: input.email.toLowerCase(),
+    phone: input.phone,
     message: input.message || '',
     locale: input.locale || '',
     status: 'pending',

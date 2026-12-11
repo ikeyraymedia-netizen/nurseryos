@@ -8,6 +8,7 @@ export interface AccessRequest {
   displayName: string;
   nurseryName: string;
   email: string;
+  phone?: string;
   message: string;
   locale: string;
   status: AccessRequestStatus;

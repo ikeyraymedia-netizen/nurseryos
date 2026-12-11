@@ -44,6 +44,8 @@ interface WelcomePageProps {
   onDisplayNameChange: (value: string) => void;
   nurseryName: string;
   onNurseryNameChange: (value: string) => void;
+  requestPhone: string;
+  onRequestPhoneChange: (value: string) => void;
   inviteCode: string;
   onInviteCodeChange: (value: string) => void;
   requestMessage: string;
@@ -101,6 +103,8 @@ export function WelcomePage({
   onDisplayNameChange,
   nurseryName,
   onNurseryNameChange,
+  requestPhone,
+  onRequestPhoneChange,
   inviteCode,
   onInviteCodeChange,
   requestMessage,
@@ -297,6 +301,19 @@ export function WelcomePage({
                       />
                     </label>
                     <label className="block">
+                      <FieldLabel>{t('welcome.requestPhone')}</FieldLabel>
+                      <input
+                        required
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        value={requestPhone}
+                        onChange={(e) => onRequestPhoneChange(e.target.value)}
+                        placeholder="(318) 555-0100"
+                        className={inputClassName}
+                      />
+                    </label>
+                    <label className="block">
                       <FieldLabel>{t('welcome.messageOptional')}</FieldLabel>
                       <textarea
                         value={requestMessage}
@@ -321,7 +338,13 @@ export function WelcomePage({
 
                     <button
                       type="submit"
-                      disabled={busy || !displayName.trim() || !nurseryName.trim() || !email.trim()}
+                      disabled={
+                        busy ||
+                        !displayName.trim() ||
+                        !nurseryName.trim() ||
+                        !email.trim() ||
+                        requestPhone.replace(/\D/g, '').length < 10
+                      }
                       className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-coral-600 hover:bg-coral-500 disabled:opacity-60 text-white font-bold text-sm py-3 transition-colors"
                     >
                       <ClipboardList className="h-4 w-4" />

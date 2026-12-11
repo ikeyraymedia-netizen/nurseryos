@@ -2,6 +2,7 @@ export async function submitAccessRequest(input: {
   displayName: string;
   nurseryName: string;
   email: string;
+  phone: string;
   message?: string;
   locale?: string;
 }): Promise<void> {
@@ -12,6 +13,7 @@ export async function submitAccessRequest(input: {
       displayName: input.displayName.trim(),
       nurseryName: input.nurseryName.trim(),
       email: input.email.trim(),
+      phone: input.phone.trim(),
       message: input.message?.trim() || '',
       locale: input.locale || ''
     })

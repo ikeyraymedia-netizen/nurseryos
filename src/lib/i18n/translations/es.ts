@@ -68,7 +68,8 @@ const es: TranslationDict = {
     requestSent:
       'Solicitud enviada — le escribiremos cuando su espacio de trabajo esté listo.',
     requestFailed: 'No se pudo enviar la solicitud de demo. Inténtelo de nuevo.',
-    requestMissingFields: 'Ingrese su nombre, el nombre del vivero y el correo.',
+    requestPhone: 'Teléfono',
+    requestMissingFields: 'Ingrese su nombre, el nombre del vivero, el correo y el teléfono.',
     alreadyHaveAccount: '¿Ya tiene cuenta? Iniciar sesión',
     joinNurseryTeam: 'Unirse al equipo',
     signInAndJoin: 'Iniciar sesión y unirse',

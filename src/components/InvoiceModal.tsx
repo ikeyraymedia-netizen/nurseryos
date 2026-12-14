@@ -52,6 +52,7 @@ import {
   updateCustomerDocument,
   stampCustomerDocumentEmailed,
   deleteCustomerDocument,
+  recordCreditCheckRefund,
   markCustomerInvoicePaid,
   correctCustomerInvoicePayment,
   paidDateKey,
@@ -298,6 +299,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const [customerCreditDocs, setCustomerCreditDocs] = useState<CustomerDocument[]>([]);
   const [applyingCreditId, setApplyingCreditId] = useState<string | null>(null);
   const [creditApplyNote, setCreditApplyNote] = useState('');
+  const [refundCheckNumber, setRefundCheckNumber] = useState('');
+  const [refundBusy, setRefundBusy] = useState(false);
+  const [refundNote, setRefundNote] = useState('');
   /** When opened without existingDocument (e.g. from trucks), load saved invoice for payment status. */
   const [fetchedDocument, setFetchedDocument] = useState<CustomerDocument | null>(null);
   /** Live Firestore copy — updates Paid status without manual refresh. */
@@ -1485,6 +1489,55 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       alert(err?.message || t('invoice.markPaidFailed'));
     } finally {
       setApplyingCreditId(null);
+    }
+  };
+  const creditLeftToRefund =
+    documentType === 'credit_memo' && paymentDocument ? creditMemoRemaining(paymentDocument) : 0;
+  const recordCheckRefund = async () => {
+    if (!savedDocumentId || !paymentDocument) {
+      alert(t('invoice.saveInvoiceFirst'));
+      return;
+    }
+    const checkNumber = refundCheckNumber.trim();
+    if (!checkNumber) {
+      setRefundNote(t('invoice.refundCheckNumberRequired'));
+      return;
+    }
+    const amount = creditMemoRemaining(paymentDocument);
+    if (amount <= 0.009) return;
+    if (
+      !window.confirm(
+        t('invoice.refundCheckConfirm', { amount: amount.toFixed(2), check: checkNumber })
+      )
+    ) {
+      return;
+    }
+    setRefundBusy(true);
+    setRefundNote('');
+    try {
+      const row = await recordCreditCheckRefund({
+        documentId: savedDocumentId,
+        checkNumber,
+        amount
+      });
+      setRefundCheckNumber('');
+      setRefundNote(
+        t('invoice.refundCheckDone', { amount: row.amount.toFixed(2), check: row.checkNumber })
+      );
+      void logAuditEvent({
+        action: 'credit_memo.refunded_by_check',
+        summary: `Recorded check ${row.checkNumber} for ${paymentDocument.documentNumber}`,
+        metadata: {
+          documentId: savedDocumentId,
+          documentNumber: paymentDocument.documentNumber,
+          amount: row.amount,
+          checkNumber: row.checkNumber
+        }
+      });
+    } catch (err: unknown) {
+      setRefundNote(err instanceof Error ? err.message : t('invoice.refundCheckFailed'));
+    } finally {
+      setRefundBusy(false);
     }
   };
   const statusDocument = paymentDocument
@@ -4902,6 +4955,53 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
               <Download className="h-4 w-4" />
               <span>{t('invoice.exportPdf')}</span>
             </button>
+
+            {documentType === 'credit_memo' && savedDocumentId && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 space-y-2 text-left">
+                <p className="text-[11px] font-black uppercase tracking-wide text-rose-900">
+                  {t('invoice.refundCheckTitle')}
+                </p>
+                <p className="text-[11px] font-semibold text-rose-900 leading-relaxed">
+                  {t('invoice.refundCheckHint')}
+                </p>
+                {(paymentDocument?.creditRefunds || []).map((refund) => (
+                  <p key={refund.id} className="text-[11px] font-bold text-rose-950">
+                    {t('invoice.refundCheckRecorded', {
+                      check: refund.checkNumber,
+                      amount: Number(refund.amount).toFixed(2),
+                      date: new Date(refund.refundedAt).toLocaleDateString()
+                    })}
+                  </p>
+                ))}
+                {creditLeftToRefund > 0.009 && (
+                  <>
+                    <label className="block">
+                      <span className="text-[10px] font-black uppercase tracking-wide text-rose-800">
+                        {t('invoice.refundCheckNumber')}
+                      </span>
+                      <input
+                        value={refundCheckNumber}
+                        onChange={(e) => setRefundCheckNumber(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-rose-200 bg-white px-2 py-1.5 text-xs font-bold text-rose-950"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={refundBusy}
+                      onClick={() => void recordCheckRefund()}
+                      className="w-full rounded-lg bg-rose-800 hover:bg-rose-900 disabled:opacity-50 text-white px-3 py-2 text-xs font-black"
+                    >
+                      {refundBusy
+                        ? t('invoice.refundCheckWorking')
+                        : t('invoice.refundCheckAction', { amount: creditLeftToRefund.toFixed(2) })}
+                    </button>
+                  </>
+                )}
+                {refundNote && (
+                  <p className="text-[11px] font-semibold text-rose-900">{refundNote}</p>
+                )}
+              </div>
+            )}
 
             {documentType === 'invoice' && amountPaid > 0.009 && (
               <button

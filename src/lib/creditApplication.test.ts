@@ -46,6 +46,15 @@ test('an applied credit memo only has the leftover available', () => {
   assert.equal(creditMemoRemaining(doc), 150);
 });
 
+test('a check refund uses up the credit that is left', () => {
+  const doc = {
+    grandTotal: 250,
+    creditApplications: [{ amount: 100 }],
+    creditRefunds: [{ amount: 150 }]
+  };
+  assert.equal(creditMemoRemaining(doc), 0);
+});
+
 test('a used-up credit memo cannot be applied again', () => {
   const planned = planCreditApplication({
     invoiceId: 'inv',

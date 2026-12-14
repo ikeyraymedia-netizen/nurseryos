@@ -254,6 +254,14 @@ export interface CustomerDocumentLineItem {
   inventoryItemId?: string;
 }
 
+/** Cash mailed back to the customer for a credit memo they will not use on an invoice. */
+export interface CreditRefund {
+  id: string;
+  amount: number;
+  checkNumber: string;
+  refundedAt: string;
+}
+
 /** One credit memo amount placed on one invoice. */
 export interface CreditApplication {
   id: string;
@@ -282,6 +290,8 @@ export interface CustomerDocument {
   referencedInvoiceNumber?: string;
   /** Credit memo amounts placed directly on an invoice, or the invoices a credit has been placed on. */
   creditApplications?: CreditApplication[];
+  /** Check refunds that used up this credit memo instead of a later invoice. */
+  creditRefunds?: CreditRefund[];
   paymentTerms?: string;
   taxRate?: number;
   /** Fixed sales tax in dollars; when set it overrides taxRate. */

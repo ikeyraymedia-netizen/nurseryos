@@ -14,12 +14,22 @@ export function creditAppliedAmount(doc: {
   return roundMoney(rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0));
 }
 
-/** Credit still available to put on an invoice. */
+export function creditRefundedAmount(doc: {
+  creditRefunds?: Array<{ amount?: number | null }> | null;
+}): number {
+  const rows = Array.isArray(doc.creditRefunds) ? doc.creditRefunds : [];
+  return roundMoney(rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0));
+}
+
+/** Credit still available to put on an invoice or mail back as a check. */
 export function creditMemoRemaining(doc: {
   grandTotal?: number | null;
   creditApplications?: Array<Pick<CreditApplication, 'amount'>> | null;
+  creditRefunds?: Array<{ amount?: number | null }> | null;
 }): number {
-  return roundMoney(Math.max(0, Math.abs(Number(doc.grandTotal) || 0) - creditAppliedAmount(doc)));
+  return roundMoney(
+    Math.max(0, Math.abs(Number(doc.grandTotal) || 0) - creditAppliedAmount(doc) - creditRefundedAmount(doc))
+  );
 }
 
 export function planCreditApplication(input: {

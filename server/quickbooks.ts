@@ -3301,6 +3301,17 @@ function creditAppliedOnDoc(data: any): number {
   );
 }
 
+function creditRefundedOnDoc(data: any): number {
+  const rows = Array.isArray(data?.creditRefunds) ? data.creditRefunds : [];
+  return roundCreditMoney(rows.reduce((sum, row) => sum + (Number(row?.amount) || 0), 0));
+}
+
+function creditRemainingOnDoc(data: any): number {
+  return roundCreditMoney(
+    Math.max(0, Math.abs(roundCreditMoney(data?.grandTotal)) - creditAppliedOnDoc(data) - creditRefundedOnDoc(data))
+  );
+}
+
 /** Cash already recorded. A stored cent amount stays cash even when it is zero. */
 function invoiceCashOnDoc(data: any): number {
   if (typeof data?.stripePaidAmountCents === 'number' && Number.isFinite(data.stripePaidAmountCents)) {
@@ -3372,9 +3383,7 @@ async function applyCreditMemoToInvoiceInternal(
   const balance = roundCreditMoney(
     Math.max(0, roundCreditMoney(invoice.grandTotal) - invoiceCashOnDoc(invoice) - creditAppliedOnDoc(invoice))
   );
-  const remaining = roundCreditMoney(
-    Math.max(0, Math.abs(roundCreditMoney(credit.grandTotal)) - creditAppliedOnDoc(credit))
-  );
+  const remaining = creditRemainingOnDoc(credit);
   const amount = roundCreditMoney(Math.min(balance, remaining));
   if (amount <= 0.009) {
     const already = creditApplicationRows(invoice).find(
@@ -3430,9 +3439,7 @@ async function applyCreditMemoToInvoiceInternal(
             creditAppliedOnDoc(freshInvoice)
         )
       );
-      const freshRemaining = roundCreditMoney(
-        Math.max(0, Math.abs(roundCreditMoney(freshCredit.grandTotal)) - creditAppliedOnDoc(freshCredit))
-      );
+      const freshRemaining = creditRemainingOnDoc(freshCredit);
       if (freshBalance + 0.009 < amount || freshRemaining + 0.009 < amount) {
         throw Object.assign(new Error('That credit was already applied. Refresh and try again.'), {
           status: 409

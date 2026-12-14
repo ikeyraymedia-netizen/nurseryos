@@ -8,10 +8,11 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  runTransaction,
   where
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { CustomerDocument, CustomerDocumentType, CustomerOrder } from '../types';
+import { CreditRefund, CustomerDocument, CustomerDocumentType, CustomerOrder } from '../types';
 import {
   projectOrderOntoInvoices,
   withInvoicedQuantitiesFromInvoices
@@ -20,7 +21,7 @@ import { deleteLinkedQuickbooksDocument, fetchHighestQuickbooksDocNumber } from 
 import { archiveDocument } from './restoreBin';
 import { notifyPushEvent } from './pushNotifications';
 import { applyManualInvoicePayment, setRecordedInvoicePayment } from './manualPayment';
-import { creditAppliedAmount } from './creditApplication';
+import { creditAppliedAmount, creditMemoRemaining } from './creditApplication';
 
 let activeTenantId: string | null = null;
 
@@ -220,6 +221,43 @@ export async function stampInvoiceCardFee(
       updatedAt: new Date().toISOString()
     })
   );
+}
+
+/** Use up leftover credit by recording the check that was mailed. The credit memo stays. */
+export async function recordCreditCheckRefund(input: {
+  documentId: string;
+  checkNumber: string;
+  amount?: number;
+}): Promise<CreditRefund> {
+  const tenantId = requireTenantId();
+  const checkNumber = String(input.checkNumber || '').trim();
+  if (!checkNumber || checkNumber.length > 40) {
+    throw new Error('Enter the check number.');
+  }
+  const ref = documentDoc(tenantId, input.documentId);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('Credit memo was not found.');
+    const data = { id: snap.id, ...(snap.data() as Omit<CustomerDocument, 'id'>) };
+    if (data.type !== 'credit_memo') throw new Error('Record a check refund on a credit memo.');
+    const remaining = creditMemoRemaining(data);
+    const requested = input.amount == null ? remaining : Number(input.amount);
+    const amount = Math.round((Number(requested) || 0) * 100) / 100;
+    if (amount <= 0.009 || amount > remaining + 0.009) {
+      throw new Error('That credit memo has nothing left to refund.');
+    }
+    const row: CreditRefund = {
+      id: `credref-${Date.now()}`,
+      amount,
+      checkNumber,
+      refundedAt: new Date().toISOString()
+    };
+    tx.update(ref, {
+      creditRefunds: [...(Array.isArray(data.creditRefunds) ? data.creditRefunds : []), row],
+      updatedAt: row.refundedAt
+    });
+    return row;
+  });
 }
 
 export async function updateCustomerDocument(document: CustomerDocument): Promise<void> {

@@ -1101,6 +1101,18 @@ const extra = {
     applyCreditDone: 'Se aplicaron ${{amount}} de {{number}} a esta factura.',
     creditApplied: 'Crédito aplicado',
     creditLeft: '{{number}} · ${{amount}} disponible',
+    refundCheckTitle: 'Reembolso con cheque',
+    refundCheckHint:
+      'Envíe el cheque y anote el número aquí. El crédito sale del estado de cuenta. La nota de crédito se queda, así que la venta sigue reducida. Anote el mismo cheque en QuickBooks.',
+    refundCheckNumber: 'Número de cheque',
+    refundCheckNumberRequired: 'Ingrese el número de cheque.',
+    refundCheckConfirm:
+      '¿Registrar un reembolso de ${{amount}} en el cheque {{check}}? Este crédito ya no aparecerá en su estado de cuenta.',
+    refundCheckWorking: 'Registrando…',
+    refundCheckAction: 'Registrar reembolso · ${{amount}}',
+    refundCheckDone: 'Se registró un reembolso de ${{amount}} en el cheque {{check}}.',
+    refundCheckFailed: 'No se pudo registrar este reembolso.',
+    refundCheckRecorded: 'Cheque {{check}} · ${{amount}} · {{date}}',
     markPaidFailed: 'No se pudo marcar la factura como pagada.',
     editPayment: 'Editar pago',
     savePayment: 'Guardar pago',

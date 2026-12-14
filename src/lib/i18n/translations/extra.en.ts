@@ -1088,6 +1088,18 @@ const extra = {
     applyCreditDone: 'Applied ${{amount}} from {{number}} to this invoice.',
     creditApplied: 'Credit applied',
     creditLeft: '{{number}} · ${{amount}} left',
+    refundCheckTitle: 'Refund by check',
+    refundCheckHint:
+      'Mail the check, then record the number here. The credit comes off their statement. The credit memo stays, so the sale stays reduced. Record the same check in QuickBooks.',
+    refundCheckNumber: 'Check number',
+    refundCheckNumberRequired: 'Enter the check number.',
+    refundCheckConfirm:
+      'Record a ${{amount}} refund on check {{check}}? This credit will no longer show on their statement.',
+    refundCheckWorking: 'Recording…',
+    refundCheckAction: 'Record check refund · ${{amount}}',
+    refundCheckDone: 'Recorded a ${{amount}} refund on check {{check}}.',
+    refundCheckFailed: 'Could not record this check refund.',
+    refundCheckRecorded: 'Check {{check}} · ${{amount}} · {{date}}',
     markPaidFailed: 'Could not mark invoice as paid.',
     editPayment: 'Edit payment',
     savePayment: 'Save payment',

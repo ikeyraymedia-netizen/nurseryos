@@ -1240,7 +1240,15 @@ export function registerMelioRoutes(app: Express) {
         await melioFetch<any>('/payments', {
           method: 'POST',
           entityId: prepared.entityId,
-          body: { ...body, metadata: { tenantId, billIds: billIds.join(',').slice(0, 450) } },
+          body: {
+            ...body,
+            // Melio metadata values are strings of at most 100 characters.
+            // The bill ids are already stored on each bill as melioPaymentId.
+            metadata: {
+              tenantId: tenantId.slice(0, 100),
+              billCount: String(billIds.length)
+            }
+          },
           idempotencyKey: `nos-pay-${crypto.randomUUID()}`,
           sonarToken
         })

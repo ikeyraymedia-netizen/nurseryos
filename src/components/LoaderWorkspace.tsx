@@ -35,12 +35,14 @@ import {
   updateOrderItemCost,
   markAllItemsAsLoaded,
   resetOrderProgress,
+  setOrderCustomerPickup,
   setOrderDirectShip,
   updateCustomerOrder
 } from '../lib/db';
 import {
   buildStandaloneBolTruck,
   canGenerateStandaloneBol,
+  isCustomerPickupOrder,
   isDirectShipOrder
 } from '../lib/orderVisibility';
 import { notifyInventorySyncIssue, subscribeToInventory } from '../lib/inventory';
@@ -299,6 +301,7 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
   const [savingStagedLocation, setSavingStagedLocation] = useState(false);
   const [directShipBusy, setDirectShipBusy] = useState(false);
   const [shipDateDraft, setShipDateDraft] = useState<string | null>(null);
+  const [pickupDateDraft, setPickupDateDraft] = useState<string | null>(null);
   const saveTimeoutRef = React.useRef<any>(null);
 
   React.useEffect(() => {
@@ -339,6 +342,7 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
     if (!permissions.canViewDirectShipOrders || directShipBusy) return;
     if (enabled === isDirectShipOrder(order)) return;
     if (enabled) {
+      setPickupDateDraft(null);
       setShipDateDraft(order.directShipDate || toDateKey(new Date()));
       return;
     }
@@ -362,6 +366,39 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
       if (openTruck && truckId) onOpenDirectShipTruck?.(truckId);
     } catch (err) {
       console.error('Failed to save direct ship date:', err);
+    } finally {
+      setDirectShipBusy(false);
+    }
+  };
+
+  const handleCustomerPickupToggle = async (enabled: boolean) => {
+    if (!permissions.canViewDirectShipOrders || directShipBusy) return;
+    if (enabled === isCustomerPickupOrder(order)) return;
+    if (enabled) {
+      setShipDateDraft(null);
+      setPickupDateDraft(order.customerPickupDate || toDateKey(new Date()));
+      return;
+    }
+    setPickupDateDraft(null);
+    setDirectShipBusy(true);
+    try {
+      await setOrderCustomerPickup(order, false);
+    } catch (err) {
+      console.error('Failed to update customer pickup:', err);
+    } finally {
+      setDirectShipBusy(false);
+    }
+  };
+
+  const confirmCustomerPickupDate = async (date: string, openTruck: boolean) => {
+    if (!parseDateKey(date) || directShipBusy) return;
+    setDirectShipBusy(true);
+    try {
+      const truckId = await setOrderCustomerPickup(order, true, date);
+      setPickupDateDraft(null);
+      if (openTruck && truckId) onOpenDirectShipTruck?.(truckId);
+    } catch (err) {
+      console.error('Failed to save customer pickup date:', err);
     } finally {
       setDirectShipBusy(false);
     }
@@ -1023,6 +1060,79 @@ export const LoaderWorkspace: React.FC<LoaderWorkspaceProps> = ({
                 className="block w-full max-w-xs px-3 py-2 border border-sky-200 rounded-lg text-sm bg-white"
               />
               <p className="text-[10px] text-gray-600 leading-snug mt-1">{t('loader.directShipDateHint')}</p>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {permissions.canViewDirectShipOrders ? (
+        <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3 mb-5 shadow-sm">
+          <label className="flex items-start gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isCustomerPickupOrder(order)}
+              disabled={directShipBusy}
+              onChange={(e) => void handleCustomerPickupToggle(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-gray-300 text-amber-700 focus:ring-amber-500 disabled:opacity-50"
+            />
+            <span>
+              <span className="block text-sm font-bold text-gray-900">{t('upload.customerPickupLabel')}</span>
+              <span className="block text-[10px] text-gray-600 leading-snug mt-0.5">
+                {t('loader.customerPickupToggleHint')}
+              </span>
+              {order.truckId && !isCustomerPickupOrder(order) ? (
+                <span className="block text-[10px] text-amber-800 leading-snug mt-1">
+                  {t('loader.customerPickupRemovingFromTruck')}
+                </span>
+              ) : null}
+            </span>
+          </label>
+          {pickupDateDraft !== null ? (
+            <div className="mt-3 pl-6 space-y-2">
+              <label className="block text-[10px] font-bold uppercase tracking-wide text-amber-950">
+                {t('loader.customerPickupDateLabel')}
+              </label>
+              <input
+                type="date"
+                value={pickupDateDraft}
+                disabled={directShipBusy}
+                onChange={(e) => setPickupDateDraft(e.target.value)}
+                className="block w-full max-w-xs px-3 py-2 border border-amber-200 rounded-lg text-sm bg-white"
+              />
+              <p className="text-[10px] text-gray-600 leading-snug">{t('loader.customerPickupDateHint')}</p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={directShipBusy || !parseDateKey(pickupDateDraft)}
+                  onClick={() => void confirmCustomerPickupDate(pickupDateDraft, true)}
+                  className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-bold disabled:opacity-50"
+                >
+                  {t('loader.customerPickupDateSave')}
+                </button>
+                <button
+                  type="button"
+                  disabled={directShipBusy}
+                  onClick={() => setPickupDateDraft(null)}
+                  className="px-3 py-1.5 rounded-lg border border-amber-200 bg-white text-xs font-bold text-gray-700"
+                >
+                  {t('loader.customerPickupDateCancel')}
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {isCustomerPickupOrder(order) && pickupDateDraft === null ? (
+            <div className="mt-3 pl-6">
+              <label className="block text-[10px] font-bold uppercase tracking-wide text-amber-950 mb-1">
+                {t('loader.customerPickupDateLabel')}
+              </label>
+              <input
+                type="date"
+                value={order.customerPickupDate || ''}
+                disabled={directShipBusy}
+                onChange={(e) => void confirmCustomerPickupDate(e.target.value, true)}
+                className="block w-full max-w-xs px-3 py-2 border border-amber-200 rounded-lg text-sm bg-white"
+              />
+              <p className="text-[10px] text-gray-600 leading-snug mt-1">{t('loader.customerPickupDateHint')}</p>
             </div>
           ) : null}
         </div>

@@ -16,7 +16,7 @@ import { deleteCustomerOrder } from '../lib/db';
 import { useT } from '../lib/i18n';
 import { usePlantDisplay } from '../lib/usePlantDisplay';
 import { orderRefLabel } from '../lib/orderLabels';
-import { isDirectShipOrder } from '../lib/orderVisibility';
+import { isCustomerPickupOrder, isDirectShipOrder } from '../lib/orderVisibility';
 
 interface OrdersListProps {
   orders: CustomerOrder[];
@@ -322,6 +322,11 @@ export const OrdersList: React.FC<OrdersListProps> = ({
                     {isDirectShipOrder(order) ? (
                       <span className="inline-flex mt-1 items-center px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide bg-sky-100 text-sky-800 border border-sky-200">
                         {t('upload.directShipBadge')}
+                      </span>
+                    ) : null}
+                    {isCustomerPickupOrder(order) ? (
+                      <span className="inline-flex mt-1 items-center px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-900 border border-amber-200">
+                        {t('upload.customerPickupBadge')}
                       </span>
                     ) : null}
                   </div>

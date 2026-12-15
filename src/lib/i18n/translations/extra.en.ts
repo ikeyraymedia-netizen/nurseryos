@@ -2003,6 +2003,12 @@ const extra = {
     directShipBadge: 'Direct ship',
     directShipDateLabel: 'Ship date',
     directShipDateRequired: 'Choose a ship date for this direct ship order.',
+    customerPickupLabel: 'Customer pickup',
+    customerPickupHint:
+      'The customer picks this up at the nursery. The yard sees it and pulls it.',
+    customerPickupBadge: 'Customer pickup',
+    customerPickupDateLabel: 'Pickup date',
+    customerPickupDateRequired: 'Choose a pickup date for this customer pickup.',
     linkedTo: '✓ Linked to {{name}} ({{size}})',
     autoMatchedSuffix: ' — auto-matched',
     noInventoryLoaded: 'No inventory plants loaded yet.',

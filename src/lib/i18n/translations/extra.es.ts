@@ -2021,6 +2021,12 @@ const extra = {
     directShipBadge: 'Envío directo',
     directShipDateLabel: 'Fecha de envío',
     directShipDateRequired: 'Elija una fecha de envío para este pedido de envío directo.',
+    customerPickupLabel: 'Recogida del cliente',
+    customerPickupHint:
+      'El cliente lo recoge en el vivero. El patio lo ve y lo prepara.',
+    customerPickupBadge: 'Recogida del cliente',
+    customerPickupDateLabel: 'Fecha de recogida',
+    customerPickupDateRequired: 'Elija una fecha de recogida para este pedido.',
     linkedTo: '✓ Vinculado a {{name}} ({{size}})',
     autoMatchedSuffix: ' — auto-vinculado',
     noInventoryLoaded: 'Aún no hay plantas de inventario cargadas.',

@@ -195,6 +195,10 @@ export interface CustomerOrder {
   directShip?: boolean;
   /** Calendar day (YYYY-MM-DD) this direct ship shows on Trucks by day. */
   directShipDate?: string;
+  /** Customer picks up at the nursery. The yard sees it and pulls it. */
+  customerPickup?: boolean;
+  /** Calendar day (YYYY-MM-DD) this pickup shows on Trucks by day. */
+  customerPickupDate?: string;
   /** How this order was created. */
   source?: 'upload' | 'manual' | 'retail' | 'converted';
   /** Customer-provided bill of lading (PDF or photo) stored in Firebase Storage. */
@@ -420,6 +424,8 @@ export interface Truck {
   loadingDate?: string; // The date when the truck is scheduled to be loaded
   /** Vendor-to-customer truck. Hidden from loaders and other non-admin roles. */
   directShip?: boolean;
+  /** Customer pickup. Shown to the yard so they can pull it. */
+  customerPickup?: boolean;
   /** ISO time of first plant loaded on this truck (admin load-duration timer). */
   loadingStartedAt?: string;
   /** ISO time of most recent plant load increase (last plant when truck is 100%). */

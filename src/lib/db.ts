@@ -1212,12 +1212,25 @@ export async function setOrderDirectShip(
       nextTrucks = [created, ...nextTrucks];
     }
 
+    nextTrucks = nextTrucks.filter(
+      (t) =>
+        t.id === truckId ||
+        (t.orderIds || []).length > 0 ||
+        (!t.directShip && !t.customerPickup)
+    );
     saveLocalOrders(
-      orders.map((o) =>
-        keptOrderIds.includes(o.id)
-          ? { ...o, directShip: true, directShipDate: date, truckId }
-          : o
-      )
+      orders.map((o) => {
+        if (!keptOrderIds.includes(o.id)) return o;
+        const next = {
+          ...o,
+          directShip: true as const,
+          directShipDate: date,
+          truckId
+        };
+        delete next.customerPickup;
+        delete next.customerPickupDate;
+        return next;
+      })
     );
     saveLocalTrucks(nextTrucks);
 
@@ -1227,7 +1240,13 @@ export async function setOrderDirectShip(
         for (const id of keptOrderIds) {
           batch.set(
             orderDoc(tenantId, id),
-            { directShip: true, directShipDate: date, truckId },
+            {
+              directShip: true,
+              directShipDate: date,
+              truckId,
+              customerPickup: null,
+              customerPickupDate: null
+            },
             { merge: true }
           );
         }
@@ -1259,9 +1278,12 @@ export async function setOrderDirectShip(
           });
         }
         for (const truck of otherTrucks) {
-          batch.update(truckDoc(tenantId, truck.id), {
-            orderIds: (truck.orderIds || []).filter((id) => id !== existing.id)
-          });
+          const orderIds = (truck.orderIds || []).filter((id) => id !== existing.id);
+          if (orderIds.length === 0 && (truck.directShip || truck.customerPickup)) {
+            batch.delete(truckDoc(tenantId, truck.id));
+          } else {
+            batch.update(truckDoc(tenantId, truck.id), { orderIds });
+          }
         }
         await batch.commit();
       } catch (error: any) {
@@ -1311,6 +1333,220 @@ export async function setOrderDirectShip(
       await batch.commit();
     } catch (error: any) {
       console.error('Error clearing direct ship on Firestore:', error);
+      activateLocalFallback(error.message || 'Firestore update failed');
+    }
+  }
+  return null;
+}
+
+function customerPickupTruckName(order: CustomerOrder): string {
+  const ref = orderRefLabel(order);
+  return ref
+    ? `Customer pickup · ${order.customerName} · ${ref}`
+    : `Customer pickup · ${order.customerName}`;
+}
+
+/**
+ * Mark or clear customer pickup.
+ * Enabling requires a pickup date and puts the order on a pickup truck for that day.
+ * Unlike direct ship, that truck stays on the yard screen.
+ * Returns the pickup truck id when enabled.
+ */
+export async function setOrderCustomerPickup(
+  order: CustomerOrder,
+  customerPickup: boolean,
+  pickupDate?: string | null
+): Promise<string | null> {
+  const tenantId = requireTenantId();
+  const trucks = getLocalTrucks();
+  const orders = getLocalOrders();
+  const existing = orders.find((o) => o.id === order.id) || order;
+
+  if (customerPickup) {
+    const date = String(pickupDate || '').trim();
+    if (!parseDateKey(date)) throw new Error('Choose a pickup date');
+
+    const name = customerPickupTruckName(existing);
+    const currentPickup = trucks.find(
+      (t) =>
+        t.customerPickup && (t.id === existing.truckId || (t.orderIds || []).includes(existing.id))
+    );
+    const otherTrucks = trucks.filter(
+      (t) => t.id !== currentPickup?.id && (t.orderIds || []).includes(existing.id)
+    );
+
+    let nextTrucks = trucks.map((t) => {
+      if (!otherTrucks.some((other) => other.id === t.id)) return t;
+      return { ...t, orderIds: (t.orderIds || []).filter((id) => id !== existing.id) };
+    });
+
+    const keptOrderIds = currentPickup
+      ? directShipTruckOrderIds(currentPickup, existing.id)
+      : [existing.id];
+    const sharesTruck = keptOrderIds.length > 1;
+    let truckId = currentPickup?.id;
+    if (currentPickup) {
+      nextTrucks = nextTrucks.map((t) =>
+        t.id === currentPickup.id
+          ? {
+              ...t,
+              name: sharesTruck ? t.name : name,
+              loadingDate: date,
+              truckType: t.truckType || 'Customer pickup',
+              customerPickup: true,
+              orderIds: keptOrderIds
+            }
+          : t
+      );
+    } else {
+      truckId = `truck-${Date.now()}`;
+      const created: Truck = {
+        id: truckId,
+        name,
+        dateCreated: new Date().toISOString(),
+        status: 'pending',
+        orderIds: [existing.id],
+        loadingDate: date,
+        truckType: 'Customer pickup',
+        notes: 'Customer pickup — pull for the customer',
+        customerPickup: true,
+        owner: existing.owner
+      };
+      nextTrucks = [created, ...nextTrucks];
+    }
+
+    nextTrucks = nextTrucks.filter(
+      (t) =>
+        t.id === truckId ||
+        (t.orderIds || []).length > 0 ||
+        (!t.directShip && !t.customerPickup)
+    );
+    saveLocalOrders(
+      orders.map((o) => {
+        if (!keptOrderIds.includes(o.id)) return o;
+        const next = {
+          ...o,
+          customerPickup: true as const,
+          customerPickupDate: date,
+          truckId
+        };
+        delete next.directShip;
+        delete next.directShipDate;
+        return next;
+      })
+    );
+    saveLocalTrucks(nextTrucks);
+
+    if (!fallbackActive) {
+      try {
+        const batch = writeBatch(db);
+        for (const id of keptOrderIds) {
+          batch.set(
+            orderDoc(tenantId, id),
+            {
+              customerPickup: true,
+              customerPickupDate: date,
+              truckId,
+              directShip: null,
+              directShipDate: null
+            },
+            { merge: true }
+          );
+        }
+        if (currentPickup) {
+          batch.set(
+            truckDoc(tenantId, currentPickup.id),
+            {
+              name: sharesTruck ? currentPickup.name : name,
+              loadingDate: date,
+              truckType: currentPickup.truckType || 'Customer pickup',
+              customerPickup: true,
+              orderIds: keptOrderIds
+            },
+            { merge: true }
+          );
+        } else {
+          const created = nextTrucks.find((t) => t.id === truckId)!;
+          batch.set(truckDoc(tenantId, truckId!), {
+            name: created.name,
+            carrier: '',
+            truckType: 'Customer pickup',
+            notes: created.notes || '',
+            loadingDate: date,
+            owner: created.owner || '',
+            dateCreated: created.dateCreated,
+            status: 'pending',
+            orderIds: [existing.id],
+            customerPickup: true
+          });
+        }
+        for (const truck of otherTrucks) {
+          const orderIds = (truck.orderIds || []).filter((id) => id !== existing.id);
+          if (orderIds.length === 0 && (truck.directShip || truck.customerPickup)) {
+            batch.delete(truckDoc(tenantId, truck.id));
+          } else {
+            batch.update(truckDoc(tenantId, truck.id), { orderIds });
+          }
+        }
+        await batch.commit();
+      } catch (error: any) {
+        console.error('Error updating customer pickup on Firestore:', error);
+        activateLocalFallback(error.message || 'Firestore update failed');
+      }
+    }
+
+    if (!currentPickup) {
+      void notifyPushEvent({
+        tenantId,
+        type: 'truck_built',
+        title: `Customer pickup · ${existing.customerName}`,
+        body: name,
+        url: `/?tab=trucks&truck=${truckId}`
+      });
+    }
+    return truckId || null;
+  }
+
+  const hosts = trucks.filter(
+    (t) =>
+      t.customerPickup && (t.id === existing.truckId || (t.orderIds || []).includes(existing.id))
+  );
+  const hostIds = new Set(hosts.map((t) => t.id));
+  const nextTrucks = trucks.flatMap((t) => {
+    if (!hostIds.has(t.id)) return [t];
+    const orderIds = (t.orderIds || []).filter((id) => id !== existing.id);
+    if (orderIds.length === 0) return [];
+    return [{ ...t, orderIds }];
+  });
+  const updatedOrder: CustomerOrder = {
+    ...existing,
+    customerPickup: undefined,
+    customerPickupDate: undefined,
+    truckId: hostIds.has(existing.truckId || '') ? null : existing.truckId
+  };
+  saveLocalOrders(orders.map((o) => (o.id === existing.id ? updatedOrder : o)));
+  saveLocalTrucks(nextTrucks);
+
+  if (!fallbackActive) {
+    try {
+      const batch = writeBatch(db);
+      batch.set(
+        orderDoc(tenantId, existing.id),
+        {
+          customerPickup: null,
+          customerPickupDate: null,
+          truckId: updatedOrder.truckId || null
+        },
+        { merge: true }
+      );
+      for (const truck of hosts) {
+        const orderIds = (truck.orderIds || []).filter((id) => id !== existing.id);
+        if (orderIds.length === 0) batch.delete(truckDoc(tenantId, truck.id));
+        else batch.update(truckDoc(tenantId, truck.id), { orderIds });
+      }
+      await batch.commit();
+    } catch (error: any) {
+      console.error('Error clearing customer pickup on Firestore:', error);
       activateLocalFallback(error.message || 'Firestore update failed');
     }
   }

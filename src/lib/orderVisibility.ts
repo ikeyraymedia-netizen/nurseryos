@@ -44,6 +44,20 @@ export function isDirectShipOrder(order: Pick<CustomerOrder, 'directShip'>): boo
   return order.directShip === true;
 }
 
+export const CUSTOMER_PICKUP_TRUCK_TYPE = 'Customer pickup';
+
+export function isCustomerPickupOrder(order: Pick<CustomerOrder, 'customerPickup'>): boolean {
+  return order.customerPickup === true;
+}
+
+export function isCustomerPickupTruck(
+  truck: Pick<Truck, 'customerPickup' | 'truckType'> | null | undefined
+): boolean {
+  return Boolean(
+    truck && (truck.customerPickup || truck.truckType === CUSTOMER_PICKUP_TRUCK_TYPE)
+  );
+}
+
 /** Hide direct-ship orders from yard and office roles; owner/admin only. */
 export function filterOrdersForPermissions(
   orders: CustomerOrder[],
@@ -63,9 +77,11 @@ export function buildStandaloneBolTruck(order: CustomerOrder): Truck {
   const ref = orderRefLabel(order);
   const name = isDirectShipOrder(order)
     ? `Direct ship · ${order.customerName}`
-    : ref
-      ? `${order.customerName} · ${ref}`
-      : order.customerName;
+    : isCustomerPickupOrder(order)
+      ? `Customer pickup · ${order.customerName}`
+      : ref
+        ? `${order.customerName} · ${ref}`
+        : order.customerName;
 
   return {
     id: `standalone-${order.id}`,
@@ -74,7 +90,11 @@ export function buildStandaloneBolTruck(order: CustomerOrder): Truck {
     status: order.status,
     orderIds: [order.id],
     loadingDate: new Date().toISOString().split('T')[0],
-    notes: isDirectShipOrder(order) ? 'Direct ship — vendor to customer' : undefined
+    notes: isDirectShipOrder(order)
+      ? 'Direct ship — vendor to customer'
+      : isCustomerPickupOrder(order)
+        ? 'Customer pickup — pull for the customer'
+        : undefined
   };
 }
 

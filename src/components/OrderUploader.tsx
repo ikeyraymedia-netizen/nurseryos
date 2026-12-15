@@ -13,7 +13,7 @@ import {
   Trash2,
   X
 } from 'lucide-react';
-import { addCustomerOrder, setOrderDirectShip } from '../lib/db';
+import { addCustomerOrder, setOrderCustomerPickup, setOrderDirectShip } from '../lib/db';
 import { parseDateKey, toDateKey } from '../lib/dates';
 import { notifyPushEvent } from '../lib/pushNotifications';
 import {
@@ -140,6 +140,8 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
   const [salesRep, setSalesRep] = useState('');
   const [directShip, setDirectShip] = useState(false);
   const [directShipDate, setDirectShipDate] = useState(() => toDateKey(new Date()));
+  const [customerPickup, setCustomerPickup] = useState(false);
+  const [customerPickupDate, setCustomerPickupDate] = useState(() => toDateKey(new Date()));
   const [savedEstimateCustomerId, setSavedEstimateCustomerId] = useState<string | null>(null);
   const [inventoryPlants, setInventoryPlants] = useState<InventoryPlant[]>([]);
   const [linkedInventoryByItemId, setLinkedInventoryByItemId] = useState<
@@ -277,6 +279,8 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
     setSalesRep('');
     setDirectShip(false);
     setDirectShipDate(toDateKey(new Date()));
+    setCustomerPickup(false);
+    setCustomerPickupDate(toDateKey(new Date()));
     setLinkedInventoryByItemId({});
     setOriginalParsedByItemId({});
     setAutoLinkedItemIds({});
@@ -695,6 +699,10 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
       setErrorMessage(t('upload.directShipDateRequired'));
       return;
     }
+    if (uploadKind === 'order' && customerPickup && !parseDateKey(customerPickupDate)) {
+      setErrorMessage(t('upload.customerPickupDateRequired'));
+      return;
+    }
     setSaving(true);
     setErrorMessage(null);
     try {
@@ -776,6 +784,7 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
         totalWeightLbs: orderWeightLbs(namedItems, containerWeights),
         owner: salesRep.trim() || undefined,
         ...(directShip ? { directShip: true, directShipDate } : {}),
+        ...(customerPickup ? { customerPickup: true, customerPickupDate } : {}),
         ...(pendingDraft.poNumber
           ? {
               invoiceDetails: {
@@ -788,7 +797,7 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
       await logAuditEvent({
         action: 'order.created_from_upload',
         summary: `Created order for ${linked?.name || pendingDraft.customerName}`,
-        meta: { orderId, customerId: linked?.id || null, directShip }
+        meta: { orderId, customerId: linked?.id || null, directShip, customerPickup }
       });
 
       if (directShip) {
@@ -809,6 +818,25 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
           },
           true,
           directShipDate
+        );
+      } else if (customerPickup) {
+        await setOrderCustomerPickup(
+          {
+            id: orderId,
+            customerName: linked?.name || pendingDraft.customerName,
+            orderNumber: '',
+            items: namedItems,
+            originalText: pendingDraft.originalText,
+            status: 'pending',
+            totalWeightLbs: orderWeightLbs(namedItems, containerWeights),
+            dateCreated: new Date().toISOString(),
+            owner: salesRep.trim() || undefined,
+            customerPickup: true,
+            customerPickupDate,
+            ...(pendingDraft.poNumber ? { invoiceDetails: { poNumber: pendingDraft.poNumber } } : {})
+          },
+          true,
+          customerPickupDate
         );
       } else {
         void notifyPushEvent({
@@ -1292,7 +1320,11 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
               <input
                 type="checkbox"
                 checked={directShip}
-                onChange={(e) => setDirectShip(e.target.checked)}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  setDirectShip(on);
+                  if (on) setCustomerPickup(false);
+                }}
                 disabled={saving}
                 className="mt-0.5 h-4 w-4 rounded border-gray-300 text-sky-700 focus:ring-sky-500"
               />
@@ -1315,6 +1347,44 @@ export const OrderUploader: React.FC<OrderUploaderProps> = ({
                 value={directShipDate}
                 disabled={saving}
                 onChange={(e) => setDirectShipDate(e.target.value)}
+                required
+                className="w-full px-3 py-2 border border-ink-300 rounded-lg text-sm bg-white disabled:bg-gray-100"
+              />
+            </div>
+          ) : null}
+
+          {uploadKind === 'order' && permissions.canViewDirectShipOrders ? (
+            <label className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={customerPickup}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  setCustomerPickup(on);
+                  if (on) setDirectShip(false);
+                }}
+                disabled={saving}
+                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-amber-700 focus:ring-amber-500"
+              />
+              <span>
+                <span className="block text-sm font-bold text-gray-900">{t('upload.customerPickupLabel')}</span>
+                <span className="block text-[10px] text-gray-600 leading-snug mt-0.5">
+                  {t('upload.customerPickupHint')}
+                </span>
+              </span>
+            </label>
+          ) : null}
+
+          {uploadKind === 'order' && permissions.canViewDirectShipOrders && customerPickup ? (
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">
+                {t('upload.customerPickupDateLabel')}
+              </label>
+              <input
+                type="date"
+                value={customerPickupDate}
+                disabled={saving}
+                onChange={(e) => setCustomerPickupDate(e.target.value)}
                 required
                 className="w-full px-3 py-2 border border-ink-300 rounded-lg text-sm bg-white disabled:bg-gray-100"
               />

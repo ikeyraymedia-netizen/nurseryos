@@ -268,6 +268,14 @@ const en = {
       'Shows on Trucks by day for this date. Every order on this direct ship uses the same date. Only owners and admins can see it.',
     directShipDateSave: 'Save and open truck',
     directShipDateCancel: 'Cancel',
+    customerPickupToggleHint:
+      'The customer picks this up at the nursery. Supervisors, loaders, and yard staff see it and pull it.',
+    customerPickupRemovingFromTruck: 'Saving will take this order off its truck and put it on a customer pickup.',
+    customerPickupDateLabel: 'Pickup date',
+    customerPickupDateHint:
+      'Shows on Trucks by day for this date. The yard sees it on their screen.',
+    customerPickupDateSave: 'Save and open truck',
+    customerPickupDateCancel: 'Cancel',
     stagingLocation: 'Order Staging Location',
     stagingHint: 'Where this plant order is staged out in the yard',
     saving: 'SAVING…',

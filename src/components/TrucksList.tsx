@@ -24,7 +24,7 @@ import {
   weekDateKeysFromSunday
 } from '../lib/dates';
 import { useT } from '../lib/i18n';
-import { isDirectShipBoardTruckId } from '../lib/orderVisibility';
+import { isCustomerPickupTruck, isDirectShipBoardTruckId } from '../lib/orderVisibility';
 import { DIRECT_SHIP_TRUCK_TYPE, isDirectShipTruck } from '../lib/directShipTruck';
 import { DEFAULT_TRUCK_TYPES, subscribeToTruckTypes, type TruckTypeEntry } from '../lib/truckTypes';
 
@@ -562,6 +562,11 @@ export const TrucksList: React.FC<TrucksListProps> = ({
                           {isDirectShipTruck(truck) && (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide bg-sky-100 text-sky-800 border border-sky-200">
                               {t('upload.directShipBadge')}
+                            </span>
+                          )}
+                          {isCustomerPickupTruck(truck) && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-900 border border-amber-200">
+                              {t('upload.customerPickupBadge')}
                             </span>
                           )}
                           {truck.owner && (

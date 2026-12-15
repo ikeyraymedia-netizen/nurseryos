@@ -56,6 +56,7 @@ import { buildVendorPullListsForTrucks, collectVendorOrderItems, trucksLoadingOn
 import { VendorPullListPreview, vendorCallCounts } from './VendorPullListPreview';
 import { dropNumber, loadNumber, truckCustomerOrders, truckOrderIds } from '../lib/loadSequence';
 import { DIRECT_SHIP_TRUCK_TYPE, isDirectShipTruck } from '../lib/directShipTruck';
+import { isCustomerPickupTruck } from '../lib/orderVisibility';
 import { useT } from '../lib/i18n';
 import { usePlantDisplay } from '../lib/usePlantDisplay';
 import { DEFAULT_VENDORS } from '../data/vendors';
@@ -125,6 +126,7 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
   const t = useT();
   const dp = usePlantDisplay();
   const directShipTruck = isDirectShipTruck(truck);
+  const customerPickupTruck = isCustomerPickupTruck(truck);
   const canEditStaging = permissions.canEditTrucks || permissions.canCheckOffLoading;
   const [stagedLocation, setStagedLocation] = useState(truck.stagedLocation || '');
   const [savingStagedLocation, setSavingStagedLocation] = useState(false);
@@ -868,6 +870,11 @@ export const TruckWorkspace: React.FC<TruckWorkspaceProps> = ({
                 {directShipTruck ? (
                   <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide bg-sky-200 text-sky-950">
                     {t('upload.directShipBadge')}
+                  </span>
+                ) : null}
+                {customerPickupTruck ? (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide bg-amber-200 text-amber-950">
+                    {t('upload.customerPickupBadge')}
                   </span>
                 ) : null}
                 {overallPercentage >= 100 ? (

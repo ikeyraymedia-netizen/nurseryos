@@ -274,6 +274,15 @@ const es: TranslationDict = {
       'Aparece en Camiones por día en esta fecha. Todos los pedidos de este envío directo usan la misma fecha. Solo propietarios y administradores lo ven.',
     directShipDateSave: 'Guardar y abrir camión',
     directShipDateCancel: 'Cancelar',
+    customerPickupToggleHint:
+      'El cliente lo recoge en el vivero. Supervisores, cargadores y personal de patio lo ven y lo preparan.',
+    customerPickupRemovingFromTruck:
+      'Al guardar se quitará este pedido de su camión y quedará como recogida del cliente.',
+    customerPickupDateLabel: 'Fecha de recogida',
+    customerPickupDateHint:
+      'Aparece en Camiones por día en esta fecha. El patio lo ve en su pantalla.',
+    customerPickupDateSave: 'Guardar y abrir camión',
+    customerPickupDateCancel: 'Cancelar',
     stagingLocation: 'Ubicación de preparación',
     stagingHint: 'Dónde se prepara este pedido en el patio',
     saving: 'GUARDANDO…',

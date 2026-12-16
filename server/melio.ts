@@ -15,6 +15,7 @@ import {
 } from './melioCompliance';
 import { legacyMelioWebhookSecret, verifyMelioWebhook } from './melioWebhook';
 import { melioPaymentFromApi } from '../src/lib/melioTransactions';
+import { melioRecipientNote } from '../src/lib/melioPaymentNote';
 
 interface MelioIntegration {
   provider: 'melio';
@@ -1215,15 +1216,13 @@ export function registerMelioRoutes(app: Express) {
       }
       const paymentMethod = prepared.fundingType === 'card' ? 'cc' : 'ach';
 
-      const billNumbers = bills
-        .map((b) => String(b.data.billNumber || b.id).trim())
-        .filter(Boolean)
-        .slice(0, 6);
-      const memo = (
-        bills.length === 1
-          ? `Bill ${billNumbers[0] || bills[0].id}`
-          : `Bills ${billNumbers.join(', ')}${bills.length > billNumbers.length ? '…' : ''}`
-      ).slice(0, 140);
+      const memo = melioRecipientNote(
+        bills.map((bill) => ({
+          id: bill.id,
+          billNumber: bill.data.billNumber,
+          vendorInvoiceNumber: bill.data.vendorInvoiceNumber
+        }))
+      );
 
       const body = {
         originatingAccountId: prepared.fundingAccountId,

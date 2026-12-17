@@ -1,4 +1,5 @@
 import { Type } from '@google/genai';
+import { attachInvoiceOpenPaths, invoiceOpenPath } from '../src/lib/invoiceLinks';
 
 /** Compact nursery records sent by the Reports screen; tools run exact math over these. */
 export interface ReportLedger {
@@ -19,6 +20,7 @@ interface LedgerLine {
 }
 
 interface LedgerDocument {
+  id?: string;
   type: 'invoice' | 'credit_memo' | 'estimate';
   number: string;
   customer: string;
@@ -191,6 +193,7 @@ function distinctMatches<T>(items: T[], get: (item: T) => string | null | undefi
 type Bucket = {
   key: string;
   documents: Set<string>;
+  documentIds: Set<string>;
   qty: number;
   revenue: number;
   cost: number;
@@ -200,8 +203,10 @@ type Bucket = {
 
 function bucketRow(b: Bucket) {
   const profit = b.costKnownRevenue - b.cost;
+  const onlyId = b.documentIds.size === 1 ? [...b.documentIds][0] : '';
   return {
     key: b.key,
+    ...(onlyId ? { openPath: invoiceOpenPath(onlyId) } : {}),
     documentCount: b.documents.size,
     qty: round2(b.qty),
     merchandiseRevenue: round2(b.revenue),
@@ -256,7 +261,16 @@ function querySales(ledger: ReportLedger, args: Record<string, any>) {
   const bucket = (key: string): Bucket => {
     let b = buckets.get(key);
     if (!b) {
-      b = { key, documents: new Set(), qty: 0, revenue: 0, cost: 0, costKnownRevenue: 0, total: 0 };
+      b = {
+        key,
+        documents: new Set(),
+        documentIds: new Set(),
+        qty: 0,
+        revenue: 0,
+        cost: 0,
+        costKnownRevenue: 0,
+        total: 0
+      };
       buckets.set(key, b);
     }
     return b;
@@ -310,6 +324,7 @@ function querySales(ledger: ReportLedger, args: Record<string, any>) {
               : docKey(d) || 'all';
       for (const b of [totals, bucket(key)]) {
         b.documents.add(docId);
+        if (d.id) b.documentIds.add(d.id);
         b.qty += qty;
         b.revenue += revenue;
         if (hasCost) {
@@ -324,7 +339,12 @@ function querySales(ledger: ReportLedger, args: Record<string, any>) {
       totals.total += sign * (Number(d.total) || 0);
       if (key) bucket(key).total += sign * (Number(d.total) || 0);
       totals.documents.add(docId);
-      if (key) bucket(key).documents.add(docId);
+      if (d.id) totals.documentIds.add(d.id);
+      if (key) {
+        const row = bucket(key);
+        row.documents.add(docId);
+        if (d.id) row.documentIds.add(d.id);
+      }
     }
   }
 
@@ -365,6 +385,7 @@ function listDocuments(ledger: ReportLedger, args: Record<string, any>) {
     documents: docs.slice(0, limit).map((d) => ({
       type: d.type,
       number: d.number,
+      ...(d.id ? { openPath: invoiceOpenPath(d.id) } : {}),
       customer: d.customer,
       date: d.date,
       dueDate: d.dueDate || null,
@@ -1070,7 +1091,7 @@ export const REPORT_TOOL_DECLARATIONS = [
   {
     name: 'list_documents',
     description:
-      'List individual invoices, credit memos, or estimates (number, customer, date, totals, payment status, optionally line items). Use to show specific documents, unpaid/overdue invoices, or details.',
+      'List individual invoices, credit memos, or estimates (number, customer, date, totals, payment status, optionally line items). Each row includes openPath. Use to show specific documents, unpaid/overdue invoices, or details.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -1356,6 +1377,7 @@ function sageIntro(input: ReportConversationInput): string {
       ? 'This person cannot see revenue or prices. If they ask how much the nursery made, what sales are, a price, a profit, or an amount owed, say it is not available on this account. Do not estimate a dollar amount.'
       : 'Do not quote private numbers outside the access limit.',
     'Answer in the language of the question. Plain text only. No markdown.',
+    'When a tool result includes openPath for an invoice, credit memo, or estimate, copy that path onto the same line. Never invent one.',
     'You do not click, save, send, pay, email, or change any record.',
     screen,
     '',
@@ -1411,6 +1433,7 @@ How to answer:
 - Lead with the direct answer in the first line (the number, name, or list asked for). Then add only the supporting detail that helps — a short breakdown, the period and filters used, and anything notable.
 - Match the length to the question: a one-line question gets a short answer; "give me a report on…" gets sections.
 - Plain text only — this is shown in a plain text box. No markdown (no **, #, tables with pipes, or code fences). Use "-" bullets and one item per line, e.g. "- SiteOne Baton Rouge: $12,450.00 (8 invoices)".
+- When you name a specific invoice, credit memo, or estimate, copy its openPath from the tool result onto that same line, exactly. Example: "- Invoice 4107 · SiteOne · $1,200.00 · due Sep 14 · /?tab=customers&invoice=abc". Never invent an openPath.
 - Format money as $1,234.56 and dates like "Sep 14, 2026".
 - If the question is truly ambiguous in a way that changes the answer, answer the most likely reading and say in one line what you assumed (or ask one short clarifying question if you can't proceed).
 - If the data doesn't contain what's needed (e.g. vendor bills not available for this user), say so plainly.
@@ -1483,7 +1506,7 @@ export async function runReportConversation(
       if (input.howTo && input.howToDraft && /don'?t know|do not know|does not cover|doesn'?t cover|not sure how/i.test(text)) {
         return input.howToDraft;
       }
-      return text;
+      return attachInvoiceOpenPaths(text, input.ledger?.documents || []);
     }
     contents.push(
       response.candidates?.[0]?.content || {

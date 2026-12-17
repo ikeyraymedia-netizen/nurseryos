@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   orderBy,
@@ -734,6 +735,13 @@ export function subscribeToDocuments(
         .catch((err) => console.error('Documents fallback failed:', err));
     }
   );
+}
+
+export async function getCustomerDocument(documentId: string): Promise<CustomerDocument | null> {
+  if (!activeTenantId || !documentId) return null;
+  const snap = await getDoc(documentDoc(activeTenantId, documentId));
+  if (!snap.exists()) return null;
+  return { id: snap.id, ...(snap.data() as Omit<CustomerDocument, 'id'>) };
 }
 
 export function subscribeToDocument(

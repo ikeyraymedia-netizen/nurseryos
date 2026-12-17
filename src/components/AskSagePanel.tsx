@@ -10,6 +10,7 @@ import { subscribeToVendorBills } from '../lib/purchasing';
 import { subscribeToWeights } from '../lib/db';
 import { toDateKey } from '../lib/dates';
 import { buildReportLedger } from './ReportsWorkspace';
+import { InvoiceAnswerText } from './InvoiceAnswerText';
 
 interface AskSagePanelProps {
   orders: CustomerOrder[];
@@ -20,6 +21,7 @@ interface AskSagePanelProps {
   tenantId: string;
   screen?: string;
   onClose: () => void;
+  onOpenInvoice?: (documentId: string) => void;
 }
 
 export function AskSagePanel({
@@ -30,7 +32,8 @@ export function AskSagePanel({
   nurseryName,
   tenantId,
   screen,
-  onClose
+  onClose,
+  onOpenInvoice
 }: AskSagePanelProps) {
   const t = useT();
   const canSeeSales = permissions.canViewReports || permissions.canViewInvoices;
@@ -185,7 +188,18 @@ export function AskSagePanel({
                 message.role === 'user' ? 'bg-ink-50 text-ink-950' : 'bg-slate-50 text-slate-800'
               }`}
             >
-              {message.content}
+              {message.role === 'assistant' ? (
+                <InvoiceAnswerText
+                  text={message.content}
+                  documents={documents.map((doc) => ({
+                    id: doc.id,
+                    number: doc.documentNumber
+                  }))}
+                  onOpenInvoice={onOpenInvoice}
+                />
+              ) : (
+                message.content
+              )}
             </p>
           ))}
           {loading && <p className="text-xs font-semibold text-ink-700">{t('sage.thinking')}</p>}

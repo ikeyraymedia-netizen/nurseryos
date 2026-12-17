@@ -44,6 +44,7 @@ import { getPermissionsForRoles } from './src/lib/permissions';
 import { resolveInvoiceVendorName } from './src/lib/vendorMatch';
 import { applyModuleGates } from './src/lib/modules';
 import { sageGuideFor, sageHowToDraft, sageQuestionIsHowTo } from './src/lib/sageGuide';
+import { attachInvoiceOpenPaths } from './src/lib/invoiceLinks';
 import type { MemberRole } from './src/types';
 import {
   sageAnswerAll,
@@ -1690,7 +1691,9 @@ app.post('/api/run-report', async (req, res) => {
         sales: access.invoices
       });
       if (recordsAnswer) {
-        res.json({ report: recordsAnswer });
+        res.json({
+          report: attachInvoiceOpenPaths(recordsAnswer, rawLedger.documents || [])
+        });
         return;
       }
     }

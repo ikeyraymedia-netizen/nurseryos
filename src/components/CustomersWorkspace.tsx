@@ -914,6 +914,9 @@ export function CustomersWorkspace({
     } else if (currentTerms === 'COD') {
       setEditPaymentTermsType('COD');
       setEditCustomPaymentTerms('');
+    } else if (currentTerms === 'DUE ON RECEIPT' || currentTerms === 'UPON RECEIPT') {
+      setEditPaymentTermsType('Due on Receipt');
+      setEditCustomPaymentTerms('');
     } else if ((NET_TERM_OPTIONS as readonly string[]).includes(currentTerms)) {
       setEditPaymentTermsType(currentTerms);
       setEditCustomPaymentTerms('');
@@ -1624,6 +1627,7 @@ export function CustomersWorkspace({
                         {opt}
                       </option>
                     ))}
+                    <option value="Due on Receipt">Due on Receipt</option>
                     <option value="COD">{t('customers.cod')}</option>
                     <option value="CUSTOM">{t('customers.custom')}</option>
                   </select>
@@ -2450,6 +2454,7 @@ export function CustomersWorkspace({
                         {opt}
                       </option>
                     ))}
+                    <option value="Due on Receipt">Due on Receipt</option>
                     <option value="COD">{t('customers.cod')}</option>
                     <option value="CUSTOM">{t('customers.custom')}</option>
                   </select>

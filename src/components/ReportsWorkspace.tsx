@@ -37,6 +37,7 @@ import { AuditEvent, listAuditEventsInRange, listRecentAuditEvents } from '../li
 import { subscribeToVendorBills } from '../lib/purchasing';
 import { subscribeToWeights } from '../lib/db';
 import { AccountingReportsPanel } from './AccountingReportsPanel';
+import { InvoiceAnswerText } from './InvoiceAnswerText';
 import { deliveryOrderIds } from '../lib/loadSequence';
 import { cityState, dropDeliveryAddress } from '../lib/freightQuote';
 
@@ -47,6 +48,7 @@ interface ReportsWorkspaceProps {
   permissions: AppPermissions;
   nurseryName: string;
   tenantId: string;
+  onOpenInvoice?: (documentId: string) => void;
 }
 
 function monthKeyFromDate(raw?: string | null): string | null {
@@ -707,6 +709,7 @@ export function buildReportLedger(params: {
   return {
     documents: documents.map((d) => ({
       type: d.type,
+      id: d.id,
       number: d.documentNumber,
       customer: d.customerName,
       date: localDateKey(d.documentDate || d.createdAt),
@@ -817,7 +820,8 @@ export function ReportsWorkspace({
   customers,
   permissions,
   nurseryName,
-  tenantId
+  tenantId,
+  onOpenInvoice
 }: ReportsWorkspaceProps) {
   const yardOnly = !permissions.canViewReports && permissions.canAskYardAi;
   const t = useT();
@@ -1651,9 +1655,20 @@ export function ReportsWorkspace({
                       <p className="text-[10px] font-bold uppercase tracking-wide text-gray-400 mb-1">
                         {message.role === 'user' ? t('reports.you') : t('reports.aiResponse')}
                       </p>
-                      <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed m-0">
-                        {message.content}
-                      </pre>
+                      <div className="whitespace-pre-wrap font-sans text-sm leading-relaxed">
+                        {message.role === 'assistant' ? (
+                          <InvoiceAnswerText
+                            text={message.content}
+                            documents={documents.map((doc) => ({
+                              id: doc.id,
+                              number: doc.documentNumber
+                            }))}
+                            onOpenInvoice={onOpenInvoice}
+                          />
+                        ) : (
+                          message.content
+                        )}
+                      </div>
                     </div>
                   ))}
                   {loading && (

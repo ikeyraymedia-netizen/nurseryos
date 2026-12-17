@@ -114,7 +114,13 @@ import {
 } from '../lib/invoiceStatus';
 import jsPDF from 'jspdf';
 import { useT } from '../lib/i18n';
-import { dueDateFromPaymentTerms, formatDateKey, toDateKey } from '../lib/dates';
+import {
+  canonicalPaymentTerms,
+  dueDateFromPaymentTerms,
+  formatDateKey,
+  invoicePaymentTermOptions,
+  toDateKey
+} from '../lib/dates';
 import {
   bumpInvoicedQuantities,
   invoicesForOrder,
@@ -425,7 +431,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     const nextInvoiceDate =
       doc?.documentDate || details?.invoiceDate || toDateKey(new Date());
     const nextTerms =
-      doc?.paymentTerms || details?.paymentTerms || customer?.paymentTerms || 'Net 30';
+      canonicalPaymentTerms(
+        doc?.paymentTerms || details?.paymentTerms || customer?.paymentTerms || ''
+      ) || 'Net 30';
     setInvoiceDate(nextInvoiceDate);
     setPaymentTerms(nextTerms);
     setDueDate(
@@ -785,13 +793,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     }
     return subscribeToCustomerDocuments(customerId, setCustomerCreditDocs);
   }, [isOpen, documentType, liveDocument?.customerId, existingDocument?.customerId, customer?.id]);
-
-  // Handle default due date auto-calculation when date or terms change
-  useEffect(() => {
-    if (!invoiceDate) return;
-    const next = dueDateFromPaymentTerms(invoiceDate, paymentTerms);
-    if (next) setDueDate(next);
-  }, [invoiceDate, paymentTerms]);
 
   // Synchronize email subject when document number / type changes
   useEffect(() => {
@@ -3956,7 +3957,7 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
     isRefreshingPayment;
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-start overflow-y-auto p-4 md:p-8 z-50 print:p-0 print:bg-white print:backdrop-blur-none">
+    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-start overflow-y-auto p-4 md:p-8 z-[120] print:p-0 print:bg-white print:backdrop-blur-none">
       <QuickbooksSavingShield
         open={qboShield}
         title={
@@ -4426,7 +4427,7 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                   Terms
                 </label>
                 <select
-                  value={paymentTerms}
+                  value={canonicalPaymentTerms(paymentTerms) || 'Net 30'}
                   onChange={(e) => {
                     const nextTerms = e.target.value;
                     setPaymentTerms(nextTerms);
@@ -4435,12 +4436,11 @@ A PDF copy of this ${docLabel.toLowerCase()} is attached.
                   }}
                   className="w-full px-2 py-1.5 border border-gray-200 rounded-xl focus:outline-none focus:border-ink-500 bg-white font-medium"
                 >
-                  <option value="Due on Receipt">Due on Receipt</option>
-                  <option value="COD">COD (Pickup)</option>
-                  <option value="Net 15">Net 15</option>
-                  <option value="Net 30">Net 30</option>
-                  <option value="Net 45">Net 45</option>
-                  <option value="Net 60">Net 60</option>
+                  {invoicePaymentTermOptions(paymentTerms).map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt === 'COD' ? 'COD (Pickup)' : opt}
+                    </option>
+                  ))}
                 </select>
               </div>
               )}

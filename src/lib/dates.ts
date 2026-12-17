@@ -74,6 +74,58 @@ export function dueDateFromPaymentTerms(
   return null;
 }
 
+/** Invoice terms menu. The first choice must not be a fallback for an unmatched value. */
+export const INVOICE_PAYMENT_TERM_OPTIONS = [
+  'Due on Receipt',
+  'COD',
+  'Net 15',
+  'Net 30',
+  'Net 45',
+  'Net 60'
+] as const;
+
+/**
+ * Map stored terms onto the invoice menu.
+ * "NET 30" is not the same string as "Net 30", and a select with no matching
+ * option shows the first choice (Due on Receipt) while the due date stays Net 30.
+ */
+export function canonicalPaymentTerms(raw?: string | null): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const normalized = trimmed.toLowerCase().replace(/[_/]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (
+    normalized === 'due on receipt' ||
+    normalized === 'upon receipt' ||
+    normalized === 'due upon receipt' ||
+    normalized.includes('due on receipt') ||
+    normalized.includes('upon receipt')
+  ) {
+    return 'Due on Receipt';
+  }
+  if (
+    normalized === 'cod' ||
+    normalized === 'cod (pickup)' ||
+    normalized === 'cash' ||
+    normalized === 'cash on delivery'
+  ) {
+    return 'COD';
+  }
+  if (normalized === 'pre-pay' || normalized === 'prepay' || normalized === 'pre pay') {
+    return 'Pre-Pay';
+  }
+  const net = normalized.match(/^net\s*[-:]?\s*(\d{1,3})$/);
+  if (net) return `Net ${net[1]}`;
+  return trimmed;
+}
+
+/** Menu choices, plus the current term when it is not one of the presets. */
+export function invoicePaymentTermOptions(current?: string | null): string[] {
+  const term = canonicalPaymentTerms(current);
+  const options: string[] = [...INVOICE_PAYMENT_TERM_OPTIONS];
+  if (term && !options.includes(term)) options.push(term);
+  return options;
+}
+
 /** Print a YYYY-MM-DD on that calendar day. `new Date('YYYY-MM-DD')` is UTC and shows the day before in the US. */
 export function formatDateKey(dateKey: string, style: 'long' | 'short' = 'long'): string {
   const date = parseDateKey(String(dateKey || '').slice(0, 10));

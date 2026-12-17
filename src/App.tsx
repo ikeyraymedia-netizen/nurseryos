@@ -32,7 +32,7 @@ import { subscribeToCustomers } from './lib/customers';
 import { getPermissionsForMember, memberHasRole } from './lib/permissions';
 import { applyModuleGates, tenantHasAnyWorkspace } from './lib/modules';
 import { tenantCalledInEnabled } from './lib/calledIn';
-import { listAllDocuments, subscribeToDocuments } from './lib/documents';
+import { getCustomerDocument, listAllDocuments, subscribeToDocuments } from './lib/documents';
 import { buildOrdersNeedingInvoiceSet } from './lib/invoicing';
 import {
   buildWhatsNewDigest,
@@ -614,6 +614,45 @@ function NurseryApp({
     existingDocument?: CustomerDocument | null;
     customerId?: string | null;
   } | null>(null);
+  const [invoiceLinkId, setInvoiceLinkId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('invoice');
+  });
+
+  function openInvoiceFromLink(documentId: string) {
+    const id = String(documentId || '').trim();
+    if (!id) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('invoice', id);
+    window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    setInvoiceLinkId(id);
+  }
+
+  function closeDocumentModal() {
+    setDocumentModal(null);
+    setInvoiceLinkId(null);
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('invoice')) return;
+    url.searchParams.delete('invoice');
+    window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+  }
+
+  useEffect(() => {
+    if (!invoiceLinkId || !permissions.canViewInvoices) return;
+    let cancelled = false;
+    void getCustomerDocument(invoiceLinkId).then((doc) => {
+      if (cancelled || !doc) return;
+      setDocumentModal({
+        orderId: doc.orderId || null,
+        type: doc.type,
+        existingDocument: doc,
+        customerId: doc.customerId || null
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [invoiceLinkId, permissions.canViewInvoices]);
   const [focusCustomerId, setFocusCustomerId] = useState<string | null>(null);
   const [orderIdsNeedingInvoice, setOrderIdsNeedingInvoice] = useState<Set<string>>(
     () => new Set()
@@ -1613,6 +1652,7 @@ function NurseryApp({
               permissions={permissions}
               nurseryName={tenant.name}
               tenantId={tenant.id}
+              onOpenInvoice={openInvoiceFromLink}
             />
           ) : activeTab === 'tasks' ? (
             <TasksWorkspace
@@ -1754,7 +1794,7 @@ function NurseryApp({
       {permissions.canViewInvoices && documentModalOrder && documentModal && (
         <InvoiceModal
           isOpen
-          onClose={() => setDocumentModal(null)}
+          onClose={closeDocumentModal}
           order={documentModalOrder}
           documentType={documentModal.type}
           customer={documentModalCustomer}
@@ -1828,6 +1868,7 @@ function NurseryApp({
             tenantId={tenant.id}
             screen={selectedTruckId && selectedTruckId !== 'new' ? 'truck' : activeTab}
             onClose={() => setAskSageOpen(false)}
+            onOpenInvoice={openInvoiceFromLink}
           />
         )}
         {showPushSettings && (

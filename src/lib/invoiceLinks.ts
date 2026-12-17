@@ -5,13 +5,76 @@ export function invoiceOpenPath(documentId: string): string {
   return `/?tab=customers&invoice=${encodeURIComponent(id)}`;
 }
 
+/** In-app path that opens an order so its plant costs can be filled in. */
+export function orderOpenPath(orderId: string): string {
+  const id = String(orderId || '').trim();
+  if (!id) return '';
+  return `/?tab=orders&order=${encodeURIComponent(id)}`;
+}
+
+/** A blank or zero cost was never entered. A real cost is greater than zero. */
+export function isMissingUnitCost(cost: unknown): boolean {
+  return !(typeof cost === 'number' && Number.isFinite(cost) && cost > 0);
+}
+
+export type OrderMissingCost = {
+  id: string;
+  orderNumber: string;
+  customer: string;
+  truck: string;
+  date: string;
+  plants: string[];
+};
+
+/** Orders that still have a plant with quantity and no cost. Newest first. */
+export function listOrdersMissingCost(
+  orders: Array<{
+    id: string;
+    orderNumber?: string;
+    customerName?: string;
+    dateCreated?: string;
+    truckId?: string | null;
+    items?: Array<{
+      plantName?: string;
+      containerSize?: string;
+      quantity?: number;
+      unitCost?: unknown;
+    }>;
+  }>,
+  truckNameById: ReadonlyMap<string, string> = new Map()
+): OrderMissingCost[] {
+  const rows: OrderMissingCost[] = [];
+  for (const order of orders) {
+    const id = String(order.id || '').trim();
+    if (!id) continue;
+    const plants: string[] = [];
+    for (const item of order.items || []) {
+      if ((Number(item.quantity) || 0) <= 0) continue;
+      if (!isMissingUnitCost(item.unitCost)) continue;
+      const label = `${item.plantName || 'Plant'}${item.containerSize ? ` ${item.containerSize}` : ''}`.trim();
+      if (label && !plants.includes(label)) plants.push(label);
+    }
+    if (plants.length === 0) continue;
+    rows.push({
+      id,
+      orderNumber: String(order.orderNumber || '').trim() || id,
+      customer: String(order.customerName || '').trim(),
+      truck: order.truckId ? truckNameById.get(order.truckId) || '' : '',
+      date: order.dateCreated || '',
+      plants
+    });
+  }
+  rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  return rows;
+}
+
 export type LinkableDocument = {
   id: string;
   number?: string | null;
 };
 
 const OPEN_PATH_RE =
-  /(?:https?:\/\/[^\s/]+)?(\/\?tab=customers&invoice=([^)\s]+))/g;
+  /(?:https?:\/\/[^\s/]+)?(\/\?tab=(customers&invoice|orders&order)=([^)\s]+))/g;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -56,7 +119,7 @@ export function attachInvoiceOpenPaths(text: string, documents: LinkableDocument
 
 export type InvoiceTextPart =
   | { kind: 'text'; text: string }
-  | { kind: 'link'; id: string; href: string };
+  | { kind: 'link'; id: string; href: string; target: 'invoice' | 'order' };
 
 /** Split an answer so each open path can be rendered as a link. */
 export function splitInvoiceAnswer(text: string): InvoiceTextPart[] {
@@ -65,8 +128,10 @@ export function splitInvoiceAnswer(text: string): InvoiceTextPart[] {
   for (const match of text.matchAll(OPEN_PATH_RE)) {
     const index = match.index ?? 0;
     if (index > last) parts.push({ kind: 'text', text: text.slice(last, index) });
-    const id = decodeURIComponent(match[2] || '');
-    if (id) parts.push({ kind: 'link', id, href: match[1] });
+    const kind = match[2] || '';
+    const id = decodeURIComponent(match[3] || '');
+    const target = kind.startsWith('orders') ? 'order' : 'invoice';
+    if (id) parts.push({ kind: 'link', id, href: match[1], target });
     else parts.push({ kind: 'text', text: match[0] });
     last = index + match[0].length;
   }

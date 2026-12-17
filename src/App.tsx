@@ -619,6 +619,18 @@ function NurseryApp({
     return new URLSearchParams(window.location.search).get('invoice');
   });
 
+  function openOrderFromLink(orderId: string) {
+    const id = String(orderId || '').trim();
+    if (!id) return;
+    setAskSageOpen(false);
+    setSelectedTruckId(null);
+    selectedTruckIdRef.current = null;
+    selectedOrderIdRef.current = id;
+    setSelectedOrderId(id);
+    setIsEditingTruck(false);
+    setActiveTab('orders');
+  }
+
   function openInvoiceFromLink(documentId: string) {
     const id = String(documentId || '').trim();
     if (!id) return;
@@ -1653,6 +1665,7 @@ function NurseryApp({
               nurseryName={tenant.name}
               tenantId={tenant.id}
               onOpenInvoice={openInvoiceFromLink}
+              onOpenOrder={openOrderFromLink}
             />
           ) : activeTab === 'tasks' ? (
             <TasksWorkspace
@@ -1869,6 +1882,7 @@ function NurseryApp({
             screen={selectedTruckId && selectedTruckId !== 'new' ? 'truck' : activeTab}
             onClose={() => setAskSageOpen(false)}
             onOpenInvoice={openInvoiceFromLink}
+            onOpenOrder={openOrderFromLink}
           />
         )}
         {showPushSettings && (

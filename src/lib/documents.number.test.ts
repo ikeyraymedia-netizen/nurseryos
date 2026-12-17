@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { isBayouStateTenant } from './bayouTenant';
 import {
   BAYOU_INVOICE_NUMBER_START,
+  documentNumberStart,
   invoiceNumberNeedsFreshAllocation,
   nextNumberInSequence
 } from './documents';
@@ -79,5 +81,12 @@ describe('Bayou State invoice numbers', () => {
   it('starts at 4000 and skips the old long numbers', () => {
     assert.equal(nextNumberInSequence([46340110, 12], 4000, 100_000), 4000);
     assert.equal(nextNumberInSequence([46340110, 4000, 4001], 4000, 100_000), 4002);
+  });
+
+  it('keeps the short invoice sequence on Bayou State only', () => {
+    assert.equal(isBayouStateTenant('bayou-state-plant-co-2805ux'), true);
+    assert.equal(isBayouStateTenant('abbiella-farms-xitmok'), false);
+    assert.equal(documentNumberStart('invoice', 'bayou-state-plant-co-2805ux'), BAYOU_INVOICE_NUMBER_START);
+    assert.equal(documentNumberStart('invoice', 'abbiella-farms-xitmok'), 1000);
   });
 });

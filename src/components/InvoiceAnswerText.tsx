@@ -4,11 +4,13 @@ import { attachInvoiceOpenPaths, splitInvoiceAnswer, type LinkableDocument } fro
 export function InvoiceAnswerText({
   text,
   documents,
-  onOpenInvoice
+  onOpenInvoice,
+  onOpenOrder
 }: {
   text: string;
   documents?: LinkableDocument[];
   onOpenInvoice?: (documentId: string) => void;
+  onOpenOrder?: (orderId: string) => void;
 }) {
   const t = useT();
   const parts = splitInvoiceAnswer(attachInvoiceOpenPaths(text, documents || []));
@@ -23,12 +25,18 @@ export function InvoiceAnswerText({
             href={part.href}
             className="font-bold text-ink-800 underline underline-offset-2"
             onClick={(event) => {
+              if (part.target === 'order') {
+                if (!onOpenOrder) return;
+                event.preventDefault();
+                onOpenOrder(part.id);
+                return;
+              }
               if (!onOpenInvoice) return;
               event.preventDefault();
               onOpenInvoice(part.id);
             }}
           >
-            {t('customers.openInvoice')}
+            {part.target === 'order' ? t('customers.openOrder') : t('customers.openInvoice')}
           </a>
         )
       )}

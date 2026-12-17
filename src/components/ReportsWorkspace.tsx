@@ -32,14 +32,89 @@ import {
   resolveLineUnitCost,
   invoiceBalanceDue
 } from '../lib/documents';
+import { isBayouStateTenant } from '../lib/bayouTenant';
 import { authJsonHeaders } from '../lib/apiAuth';
 import { AuditEvent, listAuditEventsInRange, listRecentAuditEvents } from '../lib/audit';
 import { subscribeToVendorBills } from '../lib/purchasing';
 import { subscribeToWeights } from '../lib/db';
 import { AccountingReportsPanel } from './AccountingReportsPanel';
 import { InvoiceAnswerText } from './InvoiceAnswerText';
+import { isMissingUnitCost, listOrdersMissingCost, type OrderMissingCost } from '../lib/invoiceLinks';
 import { deliveryOrderIds } from '../lib/loadSequence';
 import { cityState, dropDeliveryAddress } from '../lib/freightQuote';
+
+const REPORTS_VIEW_KEY = 'nurseryos.reportsView';
+type ReportView = 'sales' | 'accounting' | 'ai' | 'needsCost';
+
+function readReportView(): ReportView {
+  try {
+    const saved = sessionStorage.getItem(REPORTS_VIEW_KEY);
+    if (saved === 'sales' || saved === 'accounting' || saved === 'ai' || saved === 'needsCost') {
+      return saved;
+    }
+  } catch {
+    /* ignore */
+  }
+  return 'sales';
+}
+
+function MissingCostPanel({
+  rows,
+  onOpenOrder
+}: {
+  rows: OrderMissingCost[];
+  onOpenOrder?: (orderId: string) => void;
+}) {
+  const t = useT();
+  return (
+    <div className="border border-slate-200 rounded-2xl overflow-hidden">
+      <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50">
+        <p className="text-[10px] font-bold uppercase tracking-wide text-gray-400">
+          {t('reports.needsCostTitle')}
+        </p>
+        <p className="text-xs font-semibold text-gray-800">
+          {rows.length === 0
+            ? t('reports.needsCostNone')
+            : rows.length === 1
+              ? t('reports.needsCostCountOne')
+              : t('reports.needsCostCount', { n: rows.length })}
+        </p>
+        {rows.length > 0 && (
+          <p className="text-[11px] text-gray-500 mt-0.5">{t('reports.needsCostHint')}</p>
+        )}
+      </div>
+      {rows.length > 0 && (
+        <ul className="max-h-[28rem] overflow-y-auto divide-y divide-slate-100">
+          {rows.map((row) => {
+            const extra = row.plants.length > 3 ? row.plants.length - 3 : 0;
+            return (
+              <li key={row.id} className="px-4 py-2.5 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-gray-900 truncate">
+                    {row.orderNumber}
+                    {row.customer ? ` · ${row.customer}` : ''}
+                    {row.truck ? ` · ${row.truck}` : ''}
+                  </p>
+                  <p className="text-xs text-gray-500 truncate">
+                    {row.plants.slice(0, 3).join(', ')}
+                    {extra > 0 ? t('reports.needsCostMore', { n: extra }) : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenOrder?.(row.id)}
+                  className="shrink-0 text-[11px] font-bold text-ink-800 underline underline-offset-2"
+                >
+                  {t('customers.openOrder')}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 interface ReportsWorkspaceProps {
   orders: CustomerOrder[];
@@ -49,6 +124,7 @@ interface ReportsWorkspaceProps {
   nurseryName: string;
   tenantId: string;
   onOpenInvoice?: (documentId: string) => void;
+  onOpenOrder?: (orderId: string) => void;
 }
 
 function monthKeyFromDate(raw?: string | null): string | null {
@@ -741,6 +817,7 @@ export function buildReportLedger(params: {
     orders: orders.map((o) => {
       const truck = o.truckId ? truckById.get(o.truckId) : undefined;
       return {
+        id: o.id,
         orderNumber: o.orderNumber || orderNumberById.get(o.id) || o.id,
         customer: o.customerName,
         date: localDateKey(o.dateCreated),
@@ -758,6 +835,7 @@ export function buildReportLedger(params: {
           invoiced: i.invoicedQuantity ?? 0,
           price: i.unitPrice ?? null,
           cost: i.unitCost ?? null,
+          missingCost: isMissingUnitCost(i.unitCost),
           vendor: i.vendor || null,
           weightLbs: unitWeightLbs(i.containerSize, containerWeights),
           notes: i.notes || null,
@@ -821,7 +899,8 @@ export function ReportsWorkspace({
   permissions,
   nurseryName,
   tenantId,
-  onOpenInvoice
+  onOpenInvoice,
+  onOpenOrder
 }: ReportsWorkspaceProps) {
   const yardOnly = !permissions.canViewReports && permissions.canAskYardAi;
   const t = useT();
@@ -843,7 +922,7 @@ export function ReportsWorkspace({
   const [auditError, setAuditError] = useState<string | null>(null);
   const [vendorBills, setVendorBills] = useState<VendorBill[]>([]);
   const [containerWeights, setContainerWeights] = useState<ContainerWeight[]>([]);
-  const [viewMode, setViewMode] = useState<'sales' | 'accounting' | 'ai'>('sales');
+  const [viewMode, setViewMode] = useState<ReportView>(readReportView);
 
   useEffect(() => {
     if (!permissions.canViewInventory) {
@@ -911,6 +990,26 @@ export function ReportsWorkspace({
     if (yardOnly) return;
     void refreshAudit();
   }, [yardOnly]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(REPORTS_VIEW_KEY, viewMode);
+    } catch {
+      /* ignore */
+    }
+  }, [viewMode]);
+
+  const needsCostEnabled = isBayouStateTenant(tenantId);
+
+  useEffect(() => {
+    if (!needsCostEnabled && viewMode === 'needsCost') setViewMode('sales');
+  }, [needsCostEnabled, viewMode]);
+
+  const missingCostOrders = useMemo(() => {
+    if (!needsCostEnabled) return [];
+    const truckNameById = new Map(trucks.map((truck) => [truck.id, truck.name]));
+    return listOrdersMissingCost(orders, truckNameById);
+  }, [needsCostEnabled, orders, trucks]);
 
   /** Sales ledger keeps all invoices/CMs; estimates without a live order are dropped. */
   const reportDocuments = useMemo(
@@ -1116,9 +1215,11 @@ export function ReportsWorkspace({
                 ? t('reports.subtitleYard')
                 : viewMode === 'accounting'
                   ? t('reports.subtitleAccounting')
-                  : viewMode === 'ai'
-                    ? t('reports.askAiSubtitle')
-                    : t('reports.subtitle')}
+                  : needsCostEnabled && viewMode === 'needsCost'
+                    ? t('reports.subtitleNeedsCost')
+                    : viewMode === 'ai'
+                      ? t('reports.askAiSubtitle')
+                      : t('reports.subtitle')}
             </p>
           </div>
         </div>
@@ -1162,6 +1263,20 @@ export function ReportsWorkspace({
           >
             {t('reports.tabAccounting')}
           </button>
+          {needsCostEnabled && (
+          <button
+            type="button"
+            onClick={() => setViewMode('needsCost')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border ${
+              viewMode === 'needsCost'
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {t('reports.tabNeedsCost')}
+            {missingCostOrders.length > 0 ? ` (${missingCostOrders.length})` : ''}
+          </button>
+          )}
           <button
             type="button"
             onClick={() => setViewMode('ai')}
@@ -1185,6 +1300,9 @@ export function ReportsWorkspace({
           />
         ) : (
           <>
+        {needsCostEnabled && (yardOnly || viewMode === 'needsCost') && (
+          <MissingCostPanel rows={missingCostOrders} onOpenOrder={onOpenOrder} />
+        )}
         {viewMode === 'sales' && !yardOnly && (
         <>
         {docsError && (
@@ -1664,6 +1782,7 @@ export function ReportsWorkspace({
                               number: doc.documentNumber
                             }))}
                             onOpenInvoice={onOpenInvoice}
+                            onOpenOrder={onOpenOrder}
                           />
                         ) : (
                           message.content

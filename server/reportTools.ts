@@ -1,5 +1,5 @@
 import { Type } from '@google/genai';
-import { attachInvoiceOpenPaths, invoiceOpenPath } from '../src/lib/invoiceLinks';
+import { attachInvoiceOpenPaths, invoiceOpenPath, isMissingUnitCost, orderOpenPath } from '../src/lib/invoiceLinks';
 
 /** Compact nursery records sent by the Reports screen; tools run exact math over these. */
 export interface ReportLedger {
@@ -42,6 +42,8 @@ interface LedgerDocument {
 interface LedgerOrderItem extends LedgerLine {
   loaded: number;
   pulled: number;
+  /** True when this plant line has no cost greater than zero. Survives hiding dollar amounts. */
+  missingCost?: boolean;
   /** Pounds for one plant of this size. Missing when the size has no container weight. */
   weightLbs?: number | null;
   invoiced?: number;
@@ -50,6 +52,7 @@ interface LedgerOrderItem extends LedgerLine {
 }
 
 interface LedgerOrder {
+  id?: string;
   orderNumber: string;
   customer: string;
   date: string;
@@ -476,6 +479,23 @@ function poundsForOrders(orders: LedgerOrder[]): {
   };
 }
 
+function lineNeedsCost(item: LedgerOrderItem): boolean {
+  if ((Number(item.qty) || 0) <= 0) return false;
+  if (item.missingCost === true) return true;
+  if (item.missingCost === false) return false;
+  return isMissingUnitCost(item.cost);
+}
+
+function orderNeedsCost(order: LedgerOrder): string[] {
+  const plants: string[] = [];
+  for (const item of order.items || []) {
+    if (!lineNeedsCost(item)) continue;
+    const label = `${item.plant || 'Plant'}${item.size ? ` ${item.size}` : ''}`.trim();
+    if (label && !plants.includes(label)) plants.push(label);
+  }
+  return plants;
+}
+
 function queryOrders(ledger: ReportLedger, args: Record<string, any>) {
   const lineFilter = Boolean(args.plant || args.size || args.vendor);
   const orders = (ledger.orders || []).filter(
@@ -488,6 +508,7 @@ function queryOrders(ledger: ReportLedger, args: Record<string, any>) {
       (!args.status || o.status === args.status) &&
       (args.directShip == null || Boolean(o.directShip) === Boolean(args.directShip)) &&
       (!args.onlyUnfinished || o.status !== 'completed') &&
+      (!args.missingCost || orderNeedsCost(o).length > 0) &&
       (!lineFilter || o.items.some((i) => lineMatches(i, args)))
   );
   const groupBy = String(args.groupBy || 'none');
@@ -569,7 +590,7 @@ function queryOrders(ledger: ReportLedger, args: Record<string, any>) {
       rows.set(key, row);
     }
   }
-  const limit = limitOf(args);
+  const limit = args.missingCost && !args.limit ? MAX_LIMIT : limitOf(args);
   const priced = orders.some((order) => order.items.some((item) => typeof item.price === 'number'));
   const shape = (r: {
     key: string;
@@ -600,12 +621,13 @@ function queryOrders(ledger: ReportLedger, args: Record<string, any>) {
     totals: shape({ key: 'total', ...total }),
     rows: groupBy === 'none' ? [] : sorted.slice(0, limit),
     rowsTruncated: sorted.length > limit,
-    orders: args.includeOrders
+    orders: args.includeOrders || args.missingCost
       ? orders
           .sort((a, b) => b.date.localeCompare(a.date))
           .slice(0, limit)
           .map((o) => ({
             ...o,
+            ...(o.id ? { openPath: orderOpenPath(o.id) } : {}),
             items: o.items
               .filter((i) => !lineFilter || lineMatches(i, args))
               .map((item) => {
@@ -640,6 +662,38 @@ function sundayOf(day: string): string {
   const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
   date.setDate(date.getDate() - date.getDay());
   return dayKey(date);
+}
+
+/** Orders whose plant lines still have no cost, with a link to open each order. */
+export function sageMissingCostAnswer(ledger: ReportLedger, question: string): string | null {
+  const q = question.toLowerCase();
+  const aboutCost = /\bcosts?\b/.test(q);
+  const aboutGap =
+    /\b(without|missing|no|need|needs|forgot|missed|blank|empty|lack|lacking)\b/.test(q) ||
+    /\bdon'?t have\b|\bdo not have\b|\bhasn'?t\b|\bhaven'?t\b/.test(q);
+  const aboutOrders = /\b(orders?|invoices?)\b/.test(q);
+  if (!(aboutCost && aboutGap && aboutOrders)) return null;
+
+  const hits = (ledger.orders || [])
+    .map((order) => ({ order, plants: orderNeedsCost(order) }))
+    .filter((row) => row.plants.length > 0)
+    .sort((a, b) => String(b.order.date).localeCompare(String(a.order.date)));
+  if (hits.length === 0) return 'Every order already has a cost on its plants.';
+
+  const shown = hits.slice(0, MAX_LIMIT);
+  const lines = shown.map(({ order, plants }) => {
+    const names = plants.slice(0, 3).join(', ');
+    const more = plants.length > 3 ? `, and ${plants.length - 3} more` : '';
+    const path = order.id ? ` (${orderOpenPath(order.id)})` : '';
+    const truck = order.truck ? ` · ${order.truck}` : '';
+    return `- ${order.orderNumber} · ${order.customer}${truck} · ${names}${more}${path}`;
+  });
+  const extra =
+    hits.length > shown.length
+      ? `\n${hits.length - shown.length} more orders also need a cost.`
+      : '';
+  const noun = hits.length === 1 ? 'order still needs' : 'orders still need';
+  return `${hits.length} ${noun} a cost. Open one and type the cost on the plant line.\n${lines.join('\n')}${extra}`;
 }
 
 /** Who ordered a plant. Null when the question is not that kind of lookup. */
@@ -743,10 +797,14 @@ export function sageAnswerAll(
   ledger: ReportLedger,
   question: string,
   today: string,
-  options: { sales?: boolean } = {}
+  options: { sales?: boolean; missingCost?: boolean } = {}
 ): string | null {
   const text = question.trim();
   if (!text) return null;
+  if (options.missingCost) {
+    const missingCost = sageMissingCostAnswer(ledger, text);
+    if (missingCost) return missingCost;
+  }
   const ordersHit = sageOrdersAnswer(ledger, text, today);
   if (ordersHit) return ordersHit;
 
@@ -1117,7 +1175,7 @@ export const REPORT_TOOL_DECLARATIONS = [
   {
     name: 'query_orders',
     description:
-      'Plant orders (what customers ordered, loading/pulling progress, trucks, direct ships, and pounds). loadedLbs is loaded quantity times container weight, already summed in totals. Filter loadingFrom/loadingTo for pounds loaded on trucks that day. groupBy "truck" or "loading_day" for a breakdown. Do not multiply quantities by weight yourself.',
+      'Plant orders (what customers ordered, loading/pulling progress, trucks, direct ships, and pounds). loadedLbs is loaded quantity times container weight, already summed in totals. Filter loadingFrom/loadingTo for pounds loaded on trucks that day. groupBy "truck" or "loading_day" for a breakdown. Do not multiply quantities by weight yourself. Set missingCost true to list orders that still need a cost. Each of those orders includes openPath; copy it onto that order line.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -1134,6 +1192,10 @@ export const REPORT_TOOL_DECLARATIONS = [
         status: { type: Type.STRING, enum: ['pending', 'loading', 'completed'] },
         directShip: { type: Type.BOOLEAN },
         onlyUnfinished: { type: Type.BOOLEAN },
+        missingCost: {
+          type: Type.BOOLEAN,
+          description: 'True when the question is which orders or invoices still have no cost saved.'
+        },
         groupBy: {
           type: Type.STRING,
           enum: ['none', 'customer', 'plant', 'plant_size', 'status', 'truck', 'rep', 'vendor', 'month', 'loading_day', 'order']
@@ -1225,6 +1287,8 @@ export interface ReportConversationInput {
   howTo?: boolean;
   /** Plain steps from the matching screen. Sent back if the model refuses. */
   howToDraft?: string;
+  /** Bayou State only: tell the assistant to list orders that still need a cost. */
+  listMissingCost?: boolean;
 }
 
 export interface ReportAccess {
@@ -1377,7 +1441,7 @@ function sageIntro(input: ReportConversationInput): string {
       ? 'This person cannot see revenue or prices. If they ask how much the nursery made, what sales are, a price, a profit, or an amount owed, say it is not available on this account. Do not estimate a dollar amount.'
       : 'Do not quote private numbers outside the access limit.',
     'Answer in the language of the question. Plain text only. No markdown.',
-    'When a tool result includes openPath for an invoice, credit memo, or estimate, copy that path onto the same line. Never invent one.',
+    'When a tool result includes openPath for an invoice, credit memo, estimate, or order, copy that path onto the same line. Never invent one.',
     'You do not click, save, send, pay, email, or change any record.',
     screen,
     '',
@@ -1433,7 +1497,8 @@ How to answer:
 - Lead with the direct answer in the first line (the number, name, or list asked for). Then add only the supporting detail that helps — a short breakdown, the period and filters used, and anything notable.
 - Match the length to the question: a one-line question gets a short answer; "give me a report on…" gets sections.
 - Plain text only — this is shown in a plain text box. No markdown (no **, #, tables with pipes, or code fences). Use "-" bullets and one item per line, e.g. "- SiteOne Baton Rouge: $12,450.00 (8 invoices)".
-- When you name a specific invoice, credit memo, or estimate, copy its openPath from the tool result onto that same line, exactly. Example: "- Invoice 4107 · SiteOne · $1,200.00 · due Sep 14 · /?tab=customers&invoice=abc". Never invent an openPath.
+- When you name a specific invoice, credit memo, estimate, or order, copy its openPath from the tool result onto that same line, exactly. Example: "- Invoice 4107 · SiteOne · $1,200.00 · due Sep 14 · /?tab=customers&invoice=abc". An order link looks like /?tab=orders&order=abc. Never invent an openPath.
+${input.listMissingCost ? '- Orders that still need a cost: call query_orders with missingCost true and includeOrders true. List every returned order with its customer and openPath. A missing cost is a plant line with no cost saved. Do not invent a dollar amount.\n' : ''}
 - Format money as $1,234.56 and dates like "Sep 14, 2026".
 - If the question is truly ambiguous in a way that changes the answer, answer the most likely reading and say in one line what you assumed (or ask one short clarifying question if you can't proceed).
 - If the data doesn't contain what's needed (e.g. vendor bills not available for this user), say so plainly.

@@ -22,6 +22,7 @@ interface AskSagePanelProps {
   screen?: string;
   onClose: () => void;
   onOpenInvoice?: (documentId: string) => void;
+  onOpenOrder?: (orderId: string) => void;
 }
 
 export function AskSagePanel({
@@ -33,7 +34,8 @@ export function AskSagePanel({
   tenantId,
   screen,
   onClose,
-  onOpenInvoice
+  onOpenInvoice,
+  onOpenOrder
 }: AskSagePanelProps) {
   const t = useT();
   const canSeeSales = permissions.canViewReports || permissions.canViewInvoices;
@@ -196,6 +198,7 @@ export function AskSagePanel({
                     number: doc.documentNumber
                   }))}
                   onOpenInvoice={onOpenInvoice}
+                  onOpenOrder={onOpenOrder}
                 />
               ) : (
                 message.content

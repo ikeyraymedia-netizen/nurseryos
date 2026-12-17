@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sageAnswerAll, sageOrdersAnswer, type ReportLedger } from './reportTools.ts';
+import { sageAnswerAll, sageMissingCostAnswer, sageOrdersAnswer, type ReportLedger } from './reportTools.ts';
 
 const ledger: ReportLedger = {
   orders: [
@@ -41,6 +41,57 @@ test('who had wintergreen this week lists those customers', () => {
   assert.match(answer!, /Custom Lawn Care \(12\)/);
   assert.doesNotMatch(answer!, /Old Order/);
   assert.doesNotMatch(answer!, /could not answer/i);
+});
+
+test('orders missing a cost are listed with an open link', () => {
+  const records: ReportLedger = {
+    orders: [
+      {
+        id: 'order-100',
+        orderNumber: '100',
+        customer: 'Building Exteriors',
+        date: '2026-12-09',
+        status: 'loading',
+        truck: 'MS Box',
+        items: [
+          { plant: 'Live Oak', size: '30 gal', qty: 3, loaded: 0, pulled: 0, missingCost: true },
+          { plant: 'Maple', size: '15 gal', qty: 1, loaded: 0, pulled: 0, missingCost: false, cost: 40 }
+        ]
+      },
+      {
+        id: 'order-101',
+        orderNumber: '101',
+        customer: 'Custom Lawn',
+        date: '2026-12-08',
+        status: 'pending',
+        items: [{ plant: 'Boxwood', size: '#3', qty: 12, loaded: 0, pulled: 0, cost: 8 }]
+      },
+      {
+        id: 'order-102',
+        orderNumber: '102',
+        customer: 'Blank Qty',
+        date: '2026-12-07',
+        status: 'pending',
+        items: [{ plant: 'Holly', size: '#3', qty: 0, loaded: 0, pulled: 0, missingCost: true }]
+      }
+    ]
+  };
+  const answer = sageMissingCostAnswer(records, 'show orders without a cost');
+  assert.match(answer || '', /1 order still needs a cost/);
+  assert.match(answer || '', /Building Exteriors/);
+  assert.match(answer || '', /Live Oak 30 gal/);
+  assert.match(answer || '', /\/\?tab=orders&order=order-100/);
+  assert.doesNotMatch(answer || '', /Custom Lawn/);
+  assert.doesNotMatch(answer || '', /Blank Qty/);
+  assert.equal(sageMissingCostAnswer(records, 'what trucks are loading'), null);
+  assert.match(
+    sageAnswerAll(records, 'which invoices are missing cost', '2026-12-10', { missingCost: true }) || '',
+    /order-100/
+  );
+  assert.doesNotMatch(
+    sageAnswerAll(records, 'which invoices are missing cost', '2026-12-10') || '',
+    /still need a cost|still needs a cost/
+  );
 });
 
 test('a how-to is not an order lookup', () => {

@@ -23,6 +23,7 @@ import { archiveDocument } from './restoreBin';
 import { notifyPushEvent } from './pushNotifications';
 import { applyManualInvoicePayment, setRecordedInvoicePayment } from './manualPayment';
 import { creditAppliedAmount, creditMemoRemaining } from './creditApplication';
+import { isBayouStateTenant } from './bayouTenant';
 
 let activeTenantId: string | null = null;
 
@@ -541,7 +542,7 @@ export function documentNumberStart(
   type: CustomerDocumentType,
   tenantId?: string | null
 ): number {
-  if (type === 'invoice' && tenantId === 'bayou-state-plant-co-2805ux') {
+  if (type === 'invoice' && isBayouStateTenant(tenantId)) {
     return BAYOU_INVOICE_NUMBER_START;
   }
   return DOCUMENT_NUMBER_START;

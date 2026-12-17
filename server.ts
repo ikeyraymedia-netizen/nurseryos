@@ -45,9 +45,11 @@ import { resolveInvoiceVendorName } from './src/lib/vendorMatch';
 import { applyModuleGates } from './src/lib/modules';
 import { sageGuideFor, sageHowToDraft, sageQuestionIsHowTo } from './src/lib/sageGuide';
 import { attachInvoiceOpenPaths } from './src/lib/invoiceLinks';
+import { isBayouStateTenant } from './src/lib/bayouTenant';
 import type { MemberRole } from './src/types';
 import {
   sageAnswerAll,
+  sageMissingCostAnswer,
   ReportLedger,
   reportAccessFor,
   reportScopeNote,
@@ -1686,9 +1688,16 @@ app.post('/api/run-report', async (req, res) => {
       res.json({ report: sageHowToDraft(sageAccess, asked) });
       return;
     }
+    const bayouNeedsCost = isBayouStateTenant(tenantId);
+    const missingCost = bayouNeedsCost ? sageMissingCostAnswer(rawLedger, asked) : null;
+    if (missingCost) {
+      res.json({ report: missingCost });
+      return;
+    }
     if (sage) {
       const recordsAnswer = sageAnswerAll(rawLedger, asked, typeof today === 'string' ? today : '', {
-        sales: access.invoices
+        sales: access.invoices,
+        missingCost: bayouNeedsCost
       });
       if (recordsAnswer) {
         res.json({
@@ -1707,6 +1716,7 @@ app.post('/api/run-report', async (req, res) => {
       timeZone,
       allowedTools: howTo ? [] : allowedTools,
       scopeNote: reportScopeNote(access),
+      listMissingCost: bayouNeedsCost,
       ...(sage
         ? {
             howTo,
